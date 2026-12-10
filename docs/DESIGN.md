@@ -162,8 +162,17 @@ Everything happens on one page with two halves.
    days, year by year, paychecks and taxes — for whatever is switched on.
 
 **Right: the list.** The whole plan (cash flows, accounts, debts, events, prices), and the only
-place anything is edited. Amounts, dates and on/off are edited in the row; the name opens the
-full form *in the same panel*. Every edit applies as you type and the chart follows.
+place anything is edited. Every edit applies as you type and the chart follows.
+
+* Each row says what the item does: its schedule and end date, growth, where the money comes
+  from and goes to, and tags for links that are easy to forget ("While I own Goodman",
+  "Paycheck", "Secured by…"; a sale says how many cash flows it stops and loans it pays off).
+  Group headers show a yearly total.
+* The amount and on/off are edited in the row. **⋯** adds the fields changed most often
+  (dates, "until sold", growth, rate, payment). The name, or "All options", opens the full
+  form *in the same panel*; nothing in it is hidden behind a collapsed section.
+* A cash flow can end on a date, or **when an asset is sold** (`whileOwned`), or both; the two
+  sit side by side in the form.
 
 * With no what-if selected, edits change the plan.
 * Press **Edit** on a what-if and the same list edits *that what-if*: every edit is recorded

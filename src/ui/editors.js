@@ -76,6 +76,8 @@ export function Select({ value, onChange, options, empty }) {
 export const accountOptions = (plan, filter = () => true) =>
   plan.accounts.filter(filter).map(a => ({ value: a.id, label: `${a.name}${a.kind !== 'cash' ? ` · ${kindInfo(a.kind).label.split(' ')[0]}` : ''}` }));
 export const debtOptions = plan => plan.debts.map(d => ({ value: d.id, label: d.name }));
+// Things that can be sold, which a cash flow can be tied to ("stops when I sell the house").
+export const sellableOptions = plan => accountOptions(plan, a => a.kind === 'property' || a.kind === 'other' || a.kind === 'equity');
 
 // Ordered list of funding sources ("pay from 529 first, then Cash").
 export function Waterfall({ plan, value = [], onChange, fallbackNote = true, placeholder }) {
@@ -106,8 +108,9 @@ export function Waterfall({ plan, value = [], onChange, fallbackNote = true, pla
 }
 
 // onSet(key, value) reports one field at a time (so a what-if records "start date" rather than
-// "the whole schedule"); without it, onChange gets the whole schedule.
-export function ScheduleEditor({ value, onChange, onSet }) {
+// "the whole schedule"); without it, onChange gets the whole schedule. `after` is an extra
+// field shown right after the end date.
+export function ScheduleEditor({ value, onChange, onSet, after }) {
   const s = value || { freq: 'monthly', start: todayYMD() };
   const set = (k, v) => {
     if (onSet) return onSet(k, v ?? null);
@@ -119,9 +122,10 @@ export function ScheduleEditor({ value, onChange, onSet }) {
   return html`<div class="form-grid">
     <${Field} label="How often"><${Select} value=${s.freq} onChange=${v => set('freq', v || 'monthly')} options=${FREQUENCIES.map(f => ({ value: f.id, label: f.label }))} /><//>
     <${Field} label=${recurring ? 'Starts' : 'Date'}><${DateIn} value=${s.start} onInput=${v => set('start', v)} /><//>
-    ${recurring ? html`<${Field} label="Ends" hint="Leave empty to continue indefinitely"><${DateIn} value=${s.end} onInput=${v => set('end', v)} /><//>` : null}
+    ${recurring ? html`<${Field} label="Ends" hint="Empty = no end date"><${DateIn} value=${s.end} onInput=${v => set('end', v)} /><//>` : null}
+    ${after || null}
     ${s.freq === 'monthly' || s.freq === 'quarterly' || s.freq === 'everyNMonths' || s.freq === 'annual'
-      ? html`<${Field} label="Day of month" hint="Defaults to the start date's day"><${Num} value=${s.dayOfMonth === 'last' ? 31 : s.dayOfMonth} min="1" step="1" onInput=${v => set('dayOfMonth', v || undefined)} /><//>` : null}
+      ? html`<${Field} label="Day of month" hint="Empty = same day as the start"><${Num} value=${s.dayOfMonth === 'last' ? 31 : s.dayOfMonth} min="1" step="1" onInput=${v => set('dayOfMonth', v || undefined)} /><//>` : null}
     ${s.freq === 'annual' ? html`<${Field} label="Month"><${Select} value=${s.month} empty="Same as start" onChange=${v => set('month', v ? Number(v) : undefined)} options=${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((m, i) => ({ value: i + 1, label: m }))} /><//>` : null}
     ${s.freq === 'everyNMonths' ? html`<${Field} label="Every N months"><${Num} value=${s.interval} min="1" step="1" onInput=${v => set('interval', v)} /><//>` : null}
     ${s.freq === 'semimonthly' ? html`<${Field} label="Days of month" hint="e.g. 15, last"><${Text} value=${(s.days || [1, 15]).join(', ')} onInput=${v => set('days', v.split(',').map(x => x.trim()).filter(Boolean).map(x => (x === 'last' ? 'last' : Number(x))))} /><//>` : null}
@@ -309,40 +313,41 @@ function FlowForm({ plan, d, set, setD }) {
   const yearly = (Number(d.amount) || 0) * perYear(d.schedule) * (unit ? unit.price : 1);
   const toOptions = [...accountOptions(plan), ...debtOptions(plan).map(o => ({ ...o, label: `${o.label} · debt` }))];
   const acctTo = plan.accounts.some(a => a.id === d.to);
+  const once = d.schedule?.freq === 'once';
   return html`
     <div class="seg" role="tablist" aria-label="Direction">
       ${[['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']].map(([k, l]) => html`<button type="button" class=${dir === k ? 'on' : ''} onClick=${() => setDir(k)}>${l}</button>`)}
     </div>
     <div class="form-grid">
-      <${Field} label="Name" wide><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
+      <${Field} label="Name"><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
+      <${Field} label="Group"><${GroupSelect} plan=${plan} value=${d.group} onChange=${v => set('group', v)} /><//>
       <${Field} label=${unit ? `Amount (${unit.symbol} shares)` : d.pay ? 'Gross pay ($)' : 'Amount ($)'} hint=${yearly ? `≈ ${money(yearly)}/yr today${d.pay ? ' before taxes' : ''}` : null}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
       <${Field} label="Denominated in"><${Select} value=${d.unitId} empty="US dollars" onChange=${v => set('unitId', v)} options=${plan.units.map(u => ({ value: u.id, label: `${u.name} shares` }))} /><//>
-      <${Field} label="Grows (%/yr)" hint="Inflation, raises"><${Num} value=${d.growth} onInput=${v => set('growth', v)} /><//>
-      <${Field} label="Group"><${GroupSelect} plan=${plan} value=${d.group} onChange=${v => set('group', v)} /><//>
-      ${dir !== 'expense' ? html`<${Field} label="Goes to"><${Select} value=${d.to} onChange=${v => set('to', v || null)} options=${toOptions} /><//>` : null}
+      ${dir !== 'expense' ? html`<${Field} label="Goes to" wide><${Select} value=${d.to} onChange=${v => set('to', v || null)} options=${toOptions} /><//>` : null}
     </div>
-    <div><div class="section-label">When</div><${ScheduleEditor} value=${d.schedule} onSet=${d.schedule ? (k, v) => set(`schedule.${k}`, v) : null} onChange=${v => set('schedule', v)} /></div>
+    <div><div class="section-label">When</div>
+      <${ScheduleEditor} value=${d.schedule} onSet=${d.schedule ? (k, v) => set(`schedule.${k}`, v) : null} onChange=${v => set('schedule', v)}
+        after=${html`<${Field} label=${once ? 'Only if I still own' : 'Stops when I sell'} hint=${once ? 'Skipped if this asset has been sold by then' : 'Ends on the day this asset is sold (rent, property tax, insurance…)'}>
+          <${Select} value=${d.whileOwned} empty=${once ? 'Happens either way' : 'Not tied to a sale'} onChange=${v => set('whileOwned', v)} options=${sellableOptions(plan)} /><//>`} />
+    </div>
+    ${dir !== 'income' ? html`<div><div class="section-label">${dir === 'transfer' ? 'Comes from' : 'Paid from (in order)'}</div>
+      <${Waterfall} plan=${plan} value=${d.from} onChange=${v => set('from', v)} fallbackNote=${dir === 'expense'} />
+      ${dir === 'expense' ? html`<div class="row" style="margin-top:8px"><span class="small muted">Qualified for</span>
+        <div class="seg sm">${[[undefined, 'None'], ['education', 'Education (529)'], ['medical', 'Medical (HSA)']].map(([k, l]) => html`<button type="button" class=${d.qualified === k ? 'on' : ''} onClick=${() => set('qualified', k)}>${l}</button>`)}</div></div>` : null}
+    </div>` : null}
+    <div><div class="section-label">${d.pay ? 'Raises & pay changes' : 'Changes over time'}</div>
+      <div class="form-grid" style="margin-bottom:8px"><${Field} label="Grows (%/yr)" hint="Inflation, raises"><${Num} value=${d.growth} onInput=${v => set('growth', v)} /><//></div>
+      <${StepsEditor} steps=${d.steps || []} onChange=${v => set('steps', v)} />
+    </div>
     ${dir === 'income' && acctTo ? html`<div class="paybox">
       <label class="check"><input type="checkbox" checked=${!!d.pay} onChange=${e => set('pay', e.target.checked ? newPay(plan, d) : undefined)} />
         <span><b>This is a paycheck</b> <span class="small muted">— enter gross pay; payroll taxes, withholding and deductions come out automatically</span></span></label>
       ${d.pay ? html`<${PaycheckEditor} plan=${plan} d=${d} set=${set} unit=${unit} />` : null}
     </div>` : null}
-    ${dir !== 'income' ? html`<div><div class="section-label">${dir === 'transfer' ? 'Comes from' : 'Paid from (in order)'}</div>
-      <${Waterfall} plan=${plan} value=${d.from} onChange=${v => set('from', v)} fallbackNote=${dir === 'expense'} />
-      ${dir === 'expense' ? html`<div class="row" style="margin-top:8px"><span class="small muted">Qualified for</span>
-        <div class="seg">${[[undefined, 'None'], ['education', 'Education (529)'], ['medical', 'Medical (HSA)']].map(([k, l]) => html`<button type="button" class=${d.qualified === k ? 'on' : ''} onClick=${() => set('qualified', k)}>${l}</button>`)}</div></div>` : null}
-    </div>` : null}
-    <details class="more" open=${!!(d.steps?.length || d.whileOwned || d.taxed || d.withholdPct)}>
-      <summary>${d.pay ? 'Raises, pay changes & ownership' : 'Changes over time, ownership & taxes'}</summary>
-      <div class="stack">
-        <div><div class="section-label">Amount changes</div><${StepsEditor} steps=${d.steps || []} onChange=${v => set('steps', v)} /></div>
-        <div class="form-grid">
-          <${Field} label="Only while I own" hint="Stops automatically when this asset is sold"><${Select} value=${d.whileOwned} empty="—" onChange=${v => set('whileOwned', v)} options=${accountOptions(plan, a => a.kind === 'property' || a.kind === 'other' || a.kind === 'equity')} /><//>
-          ${dir === 'income' && !d.pay ? html`<${Field} label="Income tax"><${Select} value=${d.taxed} empty="Already net of tax" onChange=${v => set('taxed', v)} options=${[{ value: 'ordinary', label: 'Taxed at my ordinary rate' }]} /><//>` : null}
-          ${dir === 'income' && unit && !d.pay ? html`<${Field} label="Shares withheld for tax (%)" hint="Sell-to-cover at vest"><${Num} value=${d.withholdPct} onInput=${v => set('withholdPct', v)} /><//>` : null}
-        </div>
-      </div>
-    </details>`;
+    ${dir === 'income' && !d.pay ? html`<div><div class="section-label">Taxes</div><div class="form-grid">
+      <${Field} label="Income tax"><${Select} value=${d.taxed} empty="Already net of tax" onChange=${v => set('taxed', v)} options=${[{ value: 'ordinary', label: 'Taxed at my ordinary rate' }]} /><//>
+      ${unit ? html`<${Field} label="Shares withheld for tax (%)" hint="Sell-to-cover at vest"><${Num} value=${d.withholdPct} onInput=${v => set('withholdPct', v)} /><//>` : null}
+    </div></div>` : null}`;
 }
 
 // ---------- paychecks ----------

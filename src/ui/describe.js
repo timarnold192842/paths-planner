@@ -8,7 +8,7 @@ const LABELS = {
   payoffDate: 'Pay off on', start: 'Starts', date: 'Date', price: 'Price', costPct: 'Selling costs', fixedCost: 'Fixed costs',
   closingPct: 'Closing costs', loanAmount: 'Loan amount', creditLimit: 'Credit limit', termMonths: 'Term (months)', feePct: 'Upfront fee',
   costBasis: 'Cost basis', ownedFrom: 'Owned from', from: 'Paid from', payFrom: 'Payments from', to: 'Goes to', group: 'Group',
-  whileOwned: 'Only while I own', steps: 'Amount changes', rateSteps: 'Rate changes', paymentRule: 'How payments work', mode: 'Sell by',
+  whileOwned: 'Stops when I sell', steps: 'Amount changes', rateSteps: 'Rate changes', paymentRule: 'How payments work', mode: 'Sell by',
   schedule: 'Schedule', 'schedule.start': 'Starts', 'schedule.end': 'Ends', 'schedule.freq': 'How often', 'schedule.dayOfMonth': 'Day of month',
   pay: 'Paycheck settings', 'pay.fedPct': 'Federal withholding', 'pay.statePct': 'State withholding', 'pay.deductions': 'Payroll deductions',
   assetId: 'Asset', debtId: 'Debt', securedBy: 'Secured by', proceedsTo: 'Money goes to', kind: 'Type', unitId: 'Held in'

@@ -6,10 +6,10 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, money, compact, cls } from './h.js';
 import { store, useUI } from '../store.js';
 import { describeSchedule, perYear } from '../engine/schedule.js';
-import { formatMonthYear, parseYMD, toYMD, addDays, addMonths, addYears, todayYMD } from '../engine/dates.js';
+import { formatDate, formatMonthYear, parseYMD, toYMD, addDays, addMonths, addYears, todayYMD } from '../engine/dates.js';
 import { ACCOUNT_KINDS } from '../engine/model.js';
 import { setField, addItem, resetItem, effectiveItem, changesFor, enabledBy, findWhatIf } from '../engine/whatif.js';
-import { ItemEditor, blankItem, flowDirection } from './editors.js';
+import { ItemEditor, blankItem, flowDirection, sellableOptions } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
 import { describeChange } from './describe.js';
@@ -48,6 +48,12 @@ function LiveDate({ value, onCommit, label }) {
   </span>`;
 }
 
+function LiveSelect({ value, options, empty, label, onCommit }) {
+  return html`<select class="live-select" value=${value || ''} aria-label=${label} onChange=${e => onCommit(e.target.value || undefined)}>
+    <option value="">${empty}</option>${options.map(o => html`<option value=${o.value}>${o.label}</option>`)}
+  </select>`;
+}
+
 function Switch({ on, onChange, label }) {
   return html`<button type="button" role="switch" aria-checked=${on} aria-label=${label} class=${cls('switch', on && 'on')} onClick=${e => { e.stopPropagation(); onChange(!on); }}><span></span></button>`;
 }
@@ -70,6 +76,16 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
   const eff = item => effectiveItem(item, w);
   const edit = (coll, id, path, value) => store.update(p => { setField(p, w?.id, coll, id, path, value); }, { coalesce: `${w?.id || ''}:${id}.${path}` });
   const name = id => plan.accounts.find(a => a.id === id)?.name || plan.debts.find(d => d.id === id)?.name || '—';
+  const cashId = plan.settings.primaryCashId;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  // How many switched-on cash flows stop when each asset is sold, and which loans a sale pays off.
+  const tied = useMemo(() => {
+    const flows = new Map();
+    const loans = new Map();
+    for (const f of plan.flows) { const e = effectiveItem(f, w); if (e.whileOwned && e.enabled !== false) flows.set(e.whileOwned, (flows.get(e.whileOwned) || 0) + 1); }
+    for (const d of plan.debts) { const e = effectiveItem(d, w); if (e.securedBy && e.enabled !== false) loans.set(e.securedBy, (loans.get(e.securedBy) || 0) + 1); }
+    return { flows, loans };
+  }, [plan, w]);
   const shown = item => {
     const e = eff(item);
     if (q && !(e.name || e.type || '').toLowerCase().includes(q.toLowerCase())) return false;
@@ -92,10 +108,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
       <span class="chev">${isOpen(key) ? '▾' : '▸'}</span>${label}<span class="faint">${right || n}</span>
     </button>`;
 
-  // One row. `build(e)` gets the item as it looks here (plan, or plan + this what-if).
+  // One row. `build(e)` gets the item as it looks here (plan, or plan + this what-if) and returns
+  // the inline fields, a summary line, tags, and the extra fields shown under "⋯".
   const row = (coll, item, group, siblings, build) => {
     const e = eff(item);
-    const { fields, meta, extra, wide } = build(e);
+    const { fields, meta, tags = [], extra, wide } = build(e);
     const off = e.enabled === false;
     const isChanged = changed.has(item.id);
     const mine = !!w && item.madeFor === w.id;
@@ -111,17 +128,17 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
         }} />` : null}
         ${coll !== 'units' ? html`<${Switch} on=${!off} label=${`${off ? 'Switch on' : 'Switch off'} ${label}`} onChange=${v => edit(coll, item.id, 'enabled', v)} />` : null}
       </div>
-      <div class="prow-main">
-        <button type="button" class="prow-name" title="Open the full form" onClick=${() => onOpen({ coll, id: item.id })}>${label}</button>
-        <div class="prow-meta">${meta}</div>
-        ${mine ? html`<div class="prow-tags"><span class="badge wi">Only in this what-if</span></div>`
-          : others.length ? html`<div class="prow-tags"><span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span></div>`
-          : isChanged ? html`<div class="prow-tags"><span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span><button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button></div>` : null}
-      </div>
+      <button type="button" class="prow-name" title="Open all options" onClick=${() => onOpen({ coll, id: item.id })}>${label}</button>
       <div class="prow-fields">${fields}
-        ${extra ? html`<button type="button" class=${cls('more-btn', more === item.id && 'on')} aria-expanded=${more === item.id} aria-label="More fields" title="Dates, rates and growth" onClick=${() => setMore(more === item.id ? null : item.id)}>⋯</button>` : null}
+        <button type="button" class=${cls('more-btn', more === item.id && 'on')} aria-expanded=${more === item.id} aria-label="More fields" title="More fields" onClick=${() => setMore(more === item.id ? null : item.id)}>⋯</button>
       </div>
-      ${extra && more === item.id ? html`<div class="prow-more">${extra}</div>` : null}
+      <div class="prow-meta">${meta}${tags.map(t => html` <span class=${cls('badge', t.cls)} title=${t.title}>${t.text}</span>`)}${
+        mine ? html` <span class="badge wi">Only in this what-if</span>`
+        : others.length ? html` <span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span>`
+        : isChanged ? html` <span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span> <button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button>` : null}</div>
+      ${more === item.id ? html`<div class="prow-more">${extra}
+        <button type="button" class="btn sm all-opts" onClick=${() => onOpen({ coll, id: item.id })}>All options ›</button>
+      </div>` : null}
     </div>`;
   };
 
@@ -130,12 +147,24 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
     const unit = plan.units.find(u => u.id === e.unitId);
     const yearly = (Number(e.amount) || 0) * perYear(e.schedule) * (unit ? unit.price : 1);
     const once = e.schedule?.freq === 'once';
+    const from = (e.from || []).map(name);
+    const route = dir === 'income' ? `→ ${name(e.to)}`
+      : dir === 'transfer' ? `${from.join(', then ') || name(cashId)} → ${name(e.to)}`
+      : `from ${from.length ? from.join(', then ') : name(cashId)}${from.length && e.from.at(-1) !== cashId ? `, then ${name(cashId)}` : ''}`;
     return {
       fields: html`<span class=${cls('sign', dir === 'income' ? 'pos' : '')}>${dir === 'income' ? '+' : dir === 'expense' ? '−' : '⇄'}</span><${LiveNum} value=${e.amount} label=${`${e.name} amount`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('flows', f.id, 'amount', v ?? 0)} />`,
-      meta: `${describeSchedule(e.schedule)}${yearly && !once ? ` · ${compact(yearly)}/yr` : ''}${e.pay ? ' · gross pay' : ''}`,
+      meta: `${describeSchedule(e.schedule)}${!once && e.schedule?.end ? ` until ${formatDate(e.schedule.end)}` : ''}${e.growth ? ` · ${e.growth > 0 ? '+' : ''}${e.growth}%/yr` : ''}${yearly && !once ? ` · ${compact(yearly)}/yr` : ''} · ${route}`,
+      tags: [
+        e.whileOwned && { text: `While I own ${name(e.whileOwned)}`, cls: 'blue', title: `Stops on the day ${name(e.whileOwned)} is sold` },
+        e.pay && dir === 'income' && { text: 'Paycheck', title: 'Gross pay; taxes and deductions are withheld' },
+        (e.steps || []).length && { text: `Changes ×${e.steps.length}`, title: 'The amount changes on set dates' },
+        e.qualified && { text: e.qualified === 'education' ? '529-qualified' : 'HSA-qualified' },
+        e.taxed && { text: 'Taxed' }
+      ].filter(Boolean),
       extra: html`<label><span class="pm-l">${once ? 'Date' : 'Starts'}</span><${LiveDate} value=${e.schedule?.start} label="Start date" onCommit=${v => v && edit('flows', f.id, 'schedule.start', v)} /></label>
-        ${!once ? html`<label><span class="pm-l">Ends</span><${LiveDate} value=${e.schedule?.end} label="End date" onCommit=${v => edit('flows', f.id, 'schedule.end', v)} /></label>
-        <label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('flows', f.id, 'growth', v ?? 0)} /></label>` : null}`
+        ${!once ? html`<label><span class="pm-l">Ends</span><${LiveDate} value=${e.schedule?.end} label="End date" onCommit=${v => edit('flows', f.id, 'schedule.end', v)} /></label>` : null}
+        <label><span class="pm-l">${once ? 'Only if own' : 'Until sold'}</span><${LiveSelect} value=${e.whileOwned} empty=${once ? 'Happens either way' : 'Not tied to a sale'} label=${once ? 'Only if I still own' : 'Stops when I sell'} options=${sellableOptions(plan)} onCommit=${v => edit('flows', f.id, 'whileOwned', v)} /></label>
+        ${!once ? html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('flows', f.id, 'growth', v ?? 0)} /></label>` : null}`
     };
   });
 
@@ -145,7 +174,15 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
       const items = plan.flows.filter(f => (f.group || '') === g.id && shown(f));
       if (!items.length && !(sortable.dragging && g.id)) return null;
       const ids = items.map(f => f.id);
-      return html`<div key=${g.id || 'none'}>${groupHead(g.id, g.name, items.length)}${isOpen(g.id) ? items.map(f => flowRow(f, g.id, ids)) : null}</div>`;
+      const yearly = items.reduce((sum, f) => {
+        const e = eff(f);
+        if (e.enabled === false) return sum;
+        const dir = flowDirection(e);
+        const v = (Number(e.amount) || 0) * perYear(e.schedule) * (plan.units.find(u => u.id === e.unitId)?.price || 1);
+        return sum + (dir === 'income' ? v : dir === 'expense' ? -v : 0);
+      }, 0);
+      const total = Math.abs(yearly) >= 1 ? ` · ${yearly > 0 ? '+' : '−'}${compact(Math.abs(yearly))}/yr` : '';
+      return html`<div key=${g.id || 'none'}>${groupHead(g.id, g.name, items.length, `${items.length}${total}`)}${isOpen(g.id) ? items.map(f => flowRow(f, g.id, ids)) : null}</div>`;
     }).filter(Boolean);
   } else if (tab === 'accounts') {
     body = ACCOUNT_KINDS.map(k => {
@@ -157,7 +194,13 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
         const unit = plan.units.find(u => u.id === e.unitId);
         return {
           fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
-          meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)}` : ''}${a.id === plan.settings.primaryCashId ? ' · primary cash' : ''}`,
+          meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)} at ${money(unit.price, true)}` : ''}${e.costBasis != null && e.costBasis !== '' ? ` · basis ${compact(e.costBasis)}` : ''}${e.ownedFrom ? ` · from ${formatDate(e.ownedFrom)}` : ''}`,
+          tags: [
+            a.id === cashId && { text: 'Primary cash', cls: 'blue', title: 'Pays anything not covered elsewhere; the only account that can go negative' },
+            e.primaryResidence && { text: 'Home' },
+            tied.flows.get(a.id) && { text: `${plural(tied.flows.get(a.id), 'cash flow')} stop if sold`, title: 'Cash flows marked “stops when I sell” this asset' },
+            tied.loans.get(a.id) && { text: `Secures ${plural(tied.loans.get(a.id), 'loan')}`, title: 'Paid off from the proceeds when this asset is sold' }
+          ].filter(Boolean),
           extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('accounts', a.id, 'growth', v ?? 0)} /></label>`
         };
       })) : null}</div>`;
@@ -167,7 +210,12 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
     const ids = items.map(d => d.id);
     body = items.map(d => row('debts', d, '', ids, e => ({
       fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
-      meta: `${e.rate || 0}% · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: 'amortized', interestOnly: 'interest only', minimum: 'minimum payments' }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${Number(e.creditLimit) > 0 ? ` · line ${compact(e.creditLimit)}` : ''}`,
+      meta: `${e.rate || 0}%${(e.rateSteps || []).length ? ` → ${e.rateSteps.map(x => `${x.rate}% from ${formatMonthYear(x.date)}`).join(', ')}` : ''} · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: `paid off over ${e.termMonths || '?'} months`, interestOnly: 'interest only', minimum: `minimum ${e.minPct ?? 1}% (at least ${money(e.payment)})` }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${e.start ? ` · starts ${formatDate(e.start)}` : ''}${e.proceedsTo ? ` · → ${name(e.proceedsTo)}` : ''}`,
+      tags: [
+        Number(e.creditLimit) > 0 && { text: `Credit line ${compact(e.creditLimit)}` },
+        (plan.settings.safetyNet || []).includes(d.id) && { text: 'Safety net', cls: 'pos', title: 'Drawn automatically when cash would go negative' },
+        e.securedBy && { text: `Secured by ${name(e.securedBy)}`, title: `Paid off from the proceeds when ${name(e.securedBy)} is sold` }
+      ].filter(Boolean),
       extra: html`<label><span class="pm-l">Rate</span><${LiveNum} value=${e.rate} width=${70} suffix="%" label="Interest rate" onCommit=${v => edit('debts', d.id, 'rate', v ?? 0)} /></label>
         <label><span class="pm-l">Payment</span><${LiveNum} value=${e.payment} width=${84} label="Monthly payment" onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
         <label><span class="pm-l">Pay off on</span><${LiveDate} value=${e.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
@@ -180,7 +228,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
       const scheduled = e.type === 'liquidate' && e.schedule;
       return {
         fields: scheduled ? html`<span class="small muted">${describeSchedule(e.schedule)}</span>` : html`<${LiveDate} value=${e.date} label=${`${e.name} date`} onCommit=${v => v && edit('events', ev.id, 'date', v)} />`,
-        meta: `${EVENT_KIND[e.type] || e.type}${e.assetId ? ` · ${name(e.assetId)}` : ''}${e.debtId ? ` · ${name(e.debtId)}` : ''}`,
+        meta: `${EVENT_KIND[e.type] || e.type}${e.assetId ? ` · ${name(e.assetId)}` : ''}${e.debtId ? ` · ${name(e.debtId)}` : ''}${e.price ? ` · ${money(e.price)}` : ''}${e.type === 'liquidate' && e.amount ? ` · ${e.mode === 'percent' ? `${e.amount}%` : e.mode === 'usd' ? money(e.amount) : `${e.amount} shares`}` : ''}`,
+        tags: e.type === 'sell' ? [
+          tied.flows.get(e.assetId) && { text: `Stops ${plural(tied.flows.get(e.assetId), 'cash flow')}`, cls: 'blue', title: 'Cash flows marked “stops when I sell” this asset end on the sale date' },
+          tied.loans.get(e.assetId) && { text: `Pays off ${plural(tied.loans.get(e.assetId), 'loan')}`, title: 'Loans secured by this asset are paid from the proceeds' }
+        ].filter(Boolean) : [],
         extra: e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" onCommit=${v => edit('events', ev.id, 'price', v)} /></label>
           ${e.type === 'sell' ? html`<label><span class="pm-l">Costs</span><${LiveNum} value=${e.costPct} width=${64} suffix="%" label="Selling costs" onCommit=${v => edit('events', ev.id, 'costPct', v ?? 0)} /></label>` : null}` : null,
         wide: !scheduled
@@ -199,7 +251,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
     }));
     body.push(html`<div key="outlooks">
       <div class="pgroup static">Outlooks<button type="button" class="linkish" onClick=${() => setOutlooks(true)}>${plan.assumptions.length ? 'Edit…' : 'Add…'}</button></div>
-      ${plan.assumptions.length ? plan.assumptions.map(a => html`<div class="prow" key=${a.id}><div class="prow-lead"></div><div class="prow-main"><div class="prow-name static">${a.name}</div><div class="prow-meta">${a.cases.map(c => `${c.name}${c.id === (a.defaultCase || a.cases[0]?.id) ? ' ✓' : ''}`).join(' · ')}</div></div></div>`)
+      ${plan.assumptions.length ? plan.assumptions.map(a => html`<div class="prow" key=${a.id}><div class="prow-lead"></div><div class="prow-name static">${a.name}</div><div class="prow-meta">${a.cases.map(c => `${c.name}${c.id === (a.defaultCase || a.cases[0]?.id) ? ' ✓' : ''}`).join(' · ')}</div></div>`)
         : html`<div class="empty small">Things you don't control (stock price, returns, inflation), each with a few cases to check your plan against.</div>`}
     </div>`);
   }
@@ -210,6 +262,8 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
     onOpen({ coll: tab, id: item.id });
   };
   const n = w ? new Set(w.changes.map(c => c.id)).size : 0;
+  const foldKeys = tab === 'flows' ? [...plan.groups.map(g => g.id), ''] : tab === 'accounts' ? ACCOUNT_KINDS.map(k => k.id) : [];
+  const anyOpen = foldKeys.some(k => !collapsed[`${tab}:${k}`]);
   const empty = !body.length || (tab === 'units' && body.length === 1 && !plan.units.length);
 
   return html`<aside class=${cls('edit-panel', w && 'wi')} style=${w ? `--wi:${w.color}` : ''} aria-label=${w ? `Editing the what-if ${w.name}` : 'Your plan'}>
@@ -230,6 +284,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
         <div class="ep-row small">
           ${tab !== 'units' ? html`<label class="check"><input type="checkbox" checked=${hideOff} onChange=${e => setHideOff(e.target.checked)} /> Hide switched-off</label>` : null}
           ${w ? html`<label class="check"><input type="checkbox" checked=${onlyChanged} onChange=${e => setOnlyChanged(e.target.checked)} /> Only what this what-if changes (${n})</label>` : null}
+          ${foldKeys.length ? html`<button type="button" class="linkish fold-all" onClick=${() => setCollapsed({ ...collapsed, ...Object.fromEntries(foldKeys.map(k => [`${tab}:${k}`, anyOpen])) })}>${anyOpen ? 'Collapse all' : 'Expand all'}</button>` : null}
         </div>
       </div>
       <div class="ep-list" data-sort-scroll>${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
