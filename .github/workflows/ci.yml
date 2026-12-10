@@ -14,3 +14,5 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.mjs
+      - name: index.html versions are current
+        run: node scripts/stamp.mjs && git diff --exit-code index.html
