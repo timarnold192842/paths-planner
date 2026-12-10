@@ -7,9 +7,9 @@ import { html, money, compact, cls } from './h.js';
 import { store, useUI } from '../store.js';
 import { describeSchedule, perYear } from '../engine/schedule.js';
 import { formatDate, formatMonthYear, parseYMD, toYMD, addDays, addMonths, addYears, todayYMD } from '../engine/dates.js';
-import { ACCOUNT_KINDS } from '../engine/model.js';
-import { setField, addItem, resetItem, effectiveItem, changesFor, enabledBy, findWhatIf } from '../engine/whatif.js';
-import { ItemEditor, blankItem, flowDirection, sellableOptions } from './editors.js';
+import { ACCOUNT_KINDS, newId, clone } from '../engine/model.js';
+import { setField, addItem, removeItem, resetItem, effectiveItem, changesFor, enabledBy, findWhatIf } from '../engine/whatif.js';
+import { ItemEditor, blankItem, flowDirection } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
 import { describeChange } from './describe.js';
@@ -46,12 +46,6 @@ function LiveDate({ value, onCommit, label }) {
       ${NUDGE.map(([u, n, l], i) => html`${i === 3 ? html`<button type="button" class="today" disabled=${value === todayYMD()} title=${`${label}: set to today`} onClick=${() => onCommit(todayYMD())}>Today</button>` : null}<button type="button" disabled=${!value} title=${`${label}: ${n < 0 ? 'earlier' : 'later'} by a ${{ y: 'year', m: 'month', w: 'week' }[u]}`} onClick=${() => onCommit(shift(value, u, n))}>${l}</button>`)}
     </span>
   </span>`;
-}
-
-function LiveSelect({ value, options, empty, label, onCommit }) {
-  return html`<select class="live-select" value=${value || ''} aria-label=${label} onChange=${e => onCommit(e.target.value || undefined)}>
-    <option value="">${empty}</option>${options.map(o => html`<option value=${o.value}>${o.label}</option>`)}
-  </select>`;
 }
 
 function Switch({ on, onChange, label }) {
@@ -156,6 +150,26 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       <span class="chev">${isOpen(key) ? '▾' : '▸'}</span>${label}<span class="faint">${right || n}</span>
     </button>`;
 
+  // Same behavior as the buttons in the full form: inside a what-if, a plan item is only switched off.
+  const remove = (coll, item, e) => {
+    const onlyOff = w && item.madeFor !== w.id && coll !== 'units';
+    if (!onlyOff && !confirm(`Delete "${e.name || e.type || 'this item'}"? You can undo this.`)) return;
+    store.update(p => { removeItem(p, w?.id, coll, item.id); });
+    setMore(null);
+  };
+  // The copy goes right after the original.
+  const duplicate = (coll, item, e) => {
+    const copy = { ...clone(e), id: newId(coll.slice(0, 4)), name: `${e.name || e.type} (copy)` };
+    delete copy.madeFor;
+    store.update(p => {
+      addItem(p, w?.id, coll, copy);
+      const list = p[coll];
+      const added = list.pop();
+      list.splice(list.findIndex(x => x.id === item.id) + 1, 0, added);
+    });
+    setMore(copy.id);
+  };
+
   // One row. `build(e)` gets the item as it looks here (plan, or plan + this what-if) and returns
   // the inline fields, a summary line, tags, and the extra fields shown under "⋯".
   const row = (coll, item, group, siblings, build) => {
@@ -186,7 +200,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         : others.length ? html`<span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span>`
         : isChanged ? html`<span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span><button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button>` : null}</div>` : null}
       ${more === item.id ? html`<div class="prow-more">${extra}
-        <button type="button" class="btn sm all-opts" onClick=${() => onOpen({ coll, id: item.id })}>All options ›</button>
+        <span class="prow-actions">
+          <button type="button" class="btn sm" onClick=${() => duplicate(coll, item, e)}>Duplicate</button>
+          <button type="button" class="btn sm danger" onClick=${() => remove(coll, item, e)}>Delete</button>
+          <button type="button" class="btn sm all-opts" onClick=${() => onOpen({ coll, id: item.id })}>All options ›</button>
+        </span>
       </div>` : null}
     </div>`;
   };
@@ -212,7 +230,6 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       ].filter(Boolean),
       extra: html`<label><span class="pm-l">${once ? 'Date' : 'Starts'}</span><${LiveDate} value=${e.schedule?.start} label="Start date" onCommit=${v => v && edit('flows', f.id, 'schedule.start', v)} /></label>
         ${!once ? html`<label><span class="pm-l">Ends</span><${LiveDate} value=${e.schedule?.end} label="End date" onCommit=${v => edit('flows', f.id, 'schedule.end', v)} /></label>` : null}
-        <label><span class="pm-l">${once ? 'Only if own' : 'Until sold'}</span><${LiveSelect} value=${e.whileOwned} empty=${once ? 'Happens either way' : 'Not tied to a sale'} label=${once ? 'Only if I still own' : 'Stops when I sell'} options=${sellableOptions(plan)} onCommit=${v => edit('flows', f.id, 'whileOwned', v)} /></label>
         ${!once ? html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('flows', f.id, 'growth', v ?? 0)} /></label>` : null}`
     };
   });

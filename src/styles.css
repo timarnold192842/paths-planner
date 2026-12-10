@@ -507,7 +507,9 @@ select.mini { width: auto; height: 24px; padding: 0 4px; font-size: 12px; }
 /* list rows: quick fields under "⋯" */
 .prow-more { grid-column: 1 / -1; align-items: flex-start; padding-left: 8px; }
 .prow-more .date-field input[type=date] { height: 30px; font-size: 12.5px; }
-.prow-more .all-opts { margin-left: auto; height: 28px; align-self: flex-end; }
+.prow-actions { display: flex; align-items: center; gap: 6px; flex-basis: 100%; }
+.prow-actions .btn { height: 28px; }
+.prow-more .all-opts { margin-left: auto; }
 .live-select { height: 30px; width: auto; max-width: 210px; font-size: 12.5px; padding: 0 6px; }
 .fold-all { margin-left: auto; font-size: 12px; text-decoration: none; }
 .fold-all:hover { text-decoration: underline; }
