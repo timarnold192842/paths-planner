@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { importLegacy } from '../src/engine/legacy.js';
-import { runScenario } from '../src/engine/metrics.js';
+import { runPlan } from '../src/engine/metrics.js';
 import { payPreview } from '../src/engine/payroll.js';
 
 // A small fictional export from the old Forecast app.
@@ -60,7 +60,7 @@ test('net pay that steps up mid-year becomes a paycheck whose take-home matches 
   assert.ok(Math.abs(bpv.rows[0].net - 10000) < 5, `bonus net ${bpv.rows[0].net}`);
   assert.ok(report.some(r => r.level === 'change' && /Social Security/.test(r.message)));
   // withholding tracks the estimated tax, so true-ups stay small
-  const run = runScenario(plan, 'baseline').run;
+  const run = runPlan(plan).run;
   const y = run.taxYears.find(t => t.year === 2027);
   assert.ok(Math.abs(y.due) < 0.03 * y.wages, `true-up ${y.due} on ${y.wages}`);
 });

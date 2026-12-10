@@ -8,7 +8,7 @@
 // college bills → paid from the matching 529 first. Pass false for a literal 1:1 import.
 
 import { parseYMD, toYMD, addDays, lastDayOfMonth, todayYMD } from './dates.js';
-import { normalizePlan, newId, SCENARIO_COLORS } from './model.js';
+import { normalizePlan, newId, WHATIF_COLORS } from './model.js';
 import { occurrences } from './schedule.js';
 import { amountAt, PAYROLL, payPreview, wageIncomeTax } from './payroll.js';
 
@@ -96,7 +96,6 @@ export function importLegacy(json, opts = {}) {
   const modernize = opts.modernize !== false;
   const asOf = opts.asOf || todayYMD();
   const plan = normalizePlan({ name: opts.name || 'Imported plan', asOf, horizonYears: 30 });
-  plan.scenarios = [{ id: 'baseline', name: 'Baseline', color: SCENARIO_COLORS[0], choices: {}, cases: {}, patches: [] }];
 
   // ---- units → price models + an assumption with one case per old price scenario ----
   const unitIdMap = new Map();
@@ -118,7 +117,7 @@ export function importLegacy(json, opts = {}) {
     const active = asm.cases.find(c => c.name === (u.activeScenario || 'Base'));
     asm.defaultCase = u.growthEnabled && active ? active.id : flatId;
     if (!u.growthEnabled && cases.length) {
-      report.push({ level: 'info', message: `${u.name}: price targets were switched off in the old app, so the default case is "Flat (today's price)". Bear/Mid/Bull are available as assumption cases for comparisons.` });
+      report.push({ level: 'info', message: `${u.name}: price targets were switched off in the old app, so the plan uses "Flat (today's price)". Pick Bear, Mid or Bull above the chart to see the others.` });
     }
     plan.units.push(unit);
     plan.assumptions.push(asm);
@@ -233,29 +232,17 @@ export function importLegacy(json, opts = {}) {
     plan.flows.push(flow);
   }
 
-  // ---- asset sale dates + fees → sell events, owned by a decision so you can compare ----
+  // ---- asset sale dates + fees → sell events in the plan, plus a "keep it" what-if ----
   for (const a of json.accounts || []) {
     if (!a.saleDate) continue;
     const acc = accByOldId.get(a.id);
     const fees = (json.fees || []).filter(f => f.assetId === a.id);
     const pct = fees.filter(f => f.feeType === 'percent').reduce((s, f) => s + (Number(f.amount) || 0), 0);
     const fixed = fees.filter(f => f.feeType === 'fixed').reduce((s, f) => s + (Number(f.amount) || 0), 0);
-    const decId = newId('dec');
-    const keep = newId('alt');
-    const sell = newId('alt');
-    const evt = { id: newId('evt'), type: 'sell', name: `Sell ${a.name}`, assetId: acc.id, date: a.saleDate, costPct: pct, fixedCost: fixed, when: { [decId]: [sell] } };
+    const evt = { id: newId('evt'), type: 'sell', name: `Sell ${a.name}`, assetId: acc.id, date: a.saleDate, costPct: pct, fixedCost: fixed };
     plan.events.push(evt);
-    plan.decisions.push({
-      id: decId,
-      name: `${a.name}: keep or sell?`,
-      defaultAlt: sell,
-      alternatives: [
-        { id: keep, name: 'Keep', patches: [] },
-        { id: sell, name: `Sell ${a.saleDate}`, patches: [] }
-      ]
-    });
-    plan.scenarios.push({ id: newId('scn'), name: `Keep ${a.name}`, color: SCENARIO_COLORS[plan.scenarios.length % SCENARIO_COLORS.length], choices: { [decId]: keep }, cases: {}, patches: [] });
-    report.push({ level: 'info', message: `${a.name} had a sale date. It is now a decision ("${a.name}: keep or sell?") with Sell as the default, plus a "Keep ${a.name}" scenario so you can compare right away.` });
+    plan.whatIfs.push({ id: newId('wi'), name: `Keep ${a.name}`, color: WHATIF_COLORS[plan.whatIfs.length % WHATIF_COLORS.length], on: false, changes: [{ id: evt.id, field: 'enabled', value: false }] });
+    report.push({ level: 'info', message: `${a.name} had a sale date, so your plan sells it on ${a.saleDate}. The what-if "Keep ${a.name}" shows what happens if you don't.` });
     if (pct) report.push({ level: 'info', message: `${a.name}: the ${pct}% selling fee now applies to the sale price (the old app applied it to equity after the mortgage).` });
   }
 
@@ -274,9 +261,6 @@ export function importLegacy(json, opts = {}) {
     if (yrs >= 1) ui.overviewYears = Math.min(30, yrs);
   }
 
-  plan.comparisons = plan.scenarios.length > 1
-    ? [{ id: newId('cmp'), name: plan.scenarios.slice(1).map(s => s.name).join(' vs ') + ' vs Baseline', referenceId: 'baseline', scenarioIds: plan.scenarios.map(s => s.id) }]
-    : [];
   report.push({ level: 'info', message: 'Set your birth date under Settings so early-withdrawal penalties apply correctly, and your cash safety floor.' });
   void addDays;
   return { plan: normalizePlan(plan), report, ui };

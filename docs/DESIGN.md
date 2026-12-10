@@ -2,13 +2,15 @@
 
 A planning tool for one household that answers one kind of question well:
 
-> "If I make **this** choice instead of **that** one, what happens to my cash in the next few
-> years, and to my wealth in the long run — and does the answer survive a bad market?"
+> "What happens if I do **this**? To my cash in the next few years, to my wealth in the long
+> run — and does the answer survive a bad market?"
 
 The old Forecast app (budget-pages) models cash flows well but treats scenarios as an
-afterthought: each scenario is a full copy of the plan, copies drift apart, an "apply to all"
-switch tries to paper over that, and the only comparison is a price-path overlay for one stock.
-Paths starts from the comparison and builds the model around it.
+afterthought: each scenario is a full copy of the plan, copies drift apart, and the only
+comparison is a price-path overlay for one stock. The first version of Paths fixed the copies
+but split one question across three screens (decisions and their alternatives, scenarios that
+pick alternatives, comparisons that pick scenarios). This version keeps the engine and folds
+all of that into one idea on one screen.
 
 ---
 
@@ -17,22 +19,19 @@ Paths starts from the comparison and builds the model around it.
 | Concept | What it is | Example |
 |---|---|---|
 | **Plan** | The single model of the world. Everything lives here exactly once. | Accounts, debts, cash flows, events, price models. |
-| **Decision** | Something *you* control, with 2+ mutually exclusive **alternatives**. Plan items can belong to an alternative (they exist only when it is chosen), and alternatives can override fields of shared items. | *Rental condo*: Keep & rent · Sell Nov 2026 · Sell 2028. *Car loan*: Normal schedule · Pay off Jan 2027. *ACME vests*: Hold · Sell 50% at vest. |
-| **Assumption** | Something you *don't* control, with **cases**. | *ACME price*: Bear · Mid · Bull. *Home appreciation*: 2% · 4%. *Inflation*: 2.5% · 4%. |
-| **Scenario** | A small, named, durable selection: one alternative per decision + one case per assumption + optional scenario-only tweaks. | "Sell condo + pay off car loan (Mid)". |
-| **Comparison** | A saved A/B(/C/D) setup: which scenarios, which is the reference, and which assumption to stress-test against. Re-runs on demand against the current plan. | "Sell vs rent the condo". |
+| **What-if** | A named list of **changes** on top of the plan: set a field of an item, switch an item on or off. Switch what-ifs on singly or together. | *Sell Goodman* (switches the sale on) · *Pay off the car early* · *Spend $500 less a month* (changes one amount). |
+| **Outlook** | Something you *don't* control, with **cases**. One case of each is in use at a time. | *ACME price*: Bear · Mid · Bull. *Inflation*: 2.5% · 4%. |
 
 Why this shape:
 
-* **No copies.** A scenario stores only its *choices*, so fixing a typo in a paycheck, adding a
-  repair, or updating a balance instantly applies to every scenario. Nothing to sync, nothing
-  to drift. This removes the root cause of the old app's scenario bugs.
-* **"Either all the sale transactions, or all the rental transactions"** is exactly an
-  alternative that *owns* items. Picking *Sell* switches on the sale event and switches off
-  rent income, management fees and repairs — as a unit.
-* **Decisions vs assumptions** are separated on purpose. You compare *decisions*; you stress-test
-  them against *assumptions*. "Selling the house is better" is only interesting if it is still
-  true in the Bear case.
+* **No copies.** A what-if stores only its changes (`{ id, field, value }`), so fixing a typo
+  in a paycheck, adding a repair, or updating a balance instantly applies to every what-if.
+* **One mechanism.** "This sale exists only in that what-if" is not a separate kind of
+  ownership: the sale is an ordinary plan item that is switched off, and the what-if switches
+  it on. Parked, switched-off items are a natural staging area.
+* **The comparison is always on.** There is nothing to set up: every what-if always shows what
+  it would do against the plan as it is, and under the other cases of an outlook.
+* **Adopting is one step.** "Make it the plan" writes a what-if's changes into the plan.
 * **IDs, not names.** Every reference is by id, so renaming never breaks anything.
 
 ## 2. The plan model
@@ -94,7 +93,7 @@ asset is sold, the debt is paid from proceeds), `payFrom` (a funding waterfall).
 
 A unit (ACME) has a current price and, **per case of an assumption**, a list of dated targets.
 The price is linear between targets and grows at a configurable rate after the last one — the
-same behaviour as the old app's price targets, but tied to an assumption instead of a hidden
+same behaviour as the old app's price targets, but tied to an outlook instead of a hidden
 "active scenario" flag.
 
 ### Borrowing (debts as instruments)
@@ -130,39 +129,50 @@ refinance — is one debt with terms, not a string of transactions:
     and in today's dollars (inflation assumption);
   * lowest liquid balance and its date, first date below zero, days below the safety floor;
   * total interest, taxes, and transaction costs paid.
-* Pure functions, no DOM. Run in the page (≈10–30 ms per scenario) and testable in Node.
+* Pure functions, no DOM. Run in the page (tens of milliseconds per run) and testable in Node.
 
 * **Attribution.** Every day's change in net worth is split into income (by group), spending
   (by group), taxes, interest, fees and transaction costs, and growth (by asset type). Anything
   not explained explicitly goes to an "other" bucket, so the buckets always add up exactly —
   and a test keeps "other" at zero for ordinary plans. Summed per year it is an annual income
-  statement; differenced between scenarios it explains *why* one path beats another.
+  statement; differenced between the plan and a what-if it explains *why* one beats the other.
 
-## 4. The comparison experience
+## 4. One screen
 
-The Compare page is the heart of the app. For a reference **A** and challengers **B…**:
+Everything happens on one page with two halves.
 
-1. **Verdict strip** — one plain sentence per challenger, e.g. *"B ends $41k (2%) below A after
-   30 years — negligible — but its lowest cash is $62k higher and it never dips below your
-   $25k floor."* Thresholds for "negligible" are configurable.
-2. **Net worth** — overlaid lines, with a **Difference** toggle that plots B − A against a zero
-   line and marks the **crossover** date ("B overtakes A in Mar 2031").
-3. **Liquidity** — liquid cash for each, the safety-floor line, and shaded shortfall periods.
-   This is the "can I sustain it?" view.
-4. **Scorecard** — side-by-side metrics with deltas (near term, long term, risk).
-5. **What's different** — the exact choices, cases and tweaks that separate the scenarios.
-6. **Stress test** — re-runs every scenario under each case of an assumption (e.g. ACME
-   Bear/Mid/Bull) and shows the end-wealth delta and lowest cash in a grid. Answers "does the
-   decision still win if the market doesn't cooperate?"
+**Left: the answer.**
 
-7. **What drives the difference** — the attribution buckets that differ most between the
-   scenarios ("Interest on debt −$11k"), with the main driver named in the verdict.
+1. **What-if table.** One row per what-if, always showing its effect *on its own* against the
+   plan as it is, whether or not it is switched on:
+   * the difference in the chosen measure (default: after tax, today's dollars) **at the end
+     of the visible chart range** — the range buttons are the only horizon control;
+   * the **lowest operating cash** up to that date and when, flagged when it is below the
+     cash floor or below zero;
+   * the same difference under the **other cases of an outlook** (e.g. ACME Bear / Bull), so
+     "does it still win if the market doesn't cooperate?" is answered in the same row.
+   A first row shows the plan itself; a last row shows everything that is switched on
+   **together**. Opening a row lists its changes in plain words, each removable, with
+   *Make it the plan*, *Duplicate* and *Delete*.
+2. **Chart.** The plan as it is (dashed) against the plan with the switched-on what-ifs.
+   *Difference* plots the gap against a zero line; *Each on its own* draws one line per
+   what-if instead of the combination (for alternatives that exclude each other). Outlook cases
+   are picked here.
+3. **Details**, folded away: what drives the difference (attribution buckets), the next 90
+   days, year by year, paychecks and taxes — for whatever is switched on.
 
-Comparisons are saved and re-run against the current plan whenever you open them.
+**Right: the list.** The whole plan (cash flows, accounts, debts, events, prices), and the only
+place anything is edited. Amounts, dates and on/off are edited in the row; the name opens the
+full form *in the same panel*. Every edit applies as you type and the chart follows.
 
-**Quick what-ifs.** On the overview you can flip decisions, switch assumption cases, or change
-any value on top of the scenario you're viewing and see the verdict instantly. Nothing is
-saved unless you choose "Save as scenario", which also creates the comparison.
+* With no what-if selected, edits change the plan.
+* Press **Edit** on a what-if and the same list edits *that what-if*: every edit is recorded
+  as one of its changes, changed rows are marked and can be reset, and new items exist only
+  there. Setting a value back to the plan's value removes the change.
+
+**New what-if.** Start blank and change anything, or use a short form for the common ones
+(sell an asset, pay off a debt early, borrow, sell stock on a schedule, buy a home, drop a
+group of cash flows); the form creates the what-if with everything it needs.
 
 **Check-ins.** "Update balances" shows what the plan expected each balance to be today next to
 your actual numbers, re-baselines the plan to today, and records actual vs. expected net worth
@@ -170,13 +180,14 @@ so you can see whether you're running ahead of or behind plan over time.
 
 ## 5. UX principles
 
-* **One place for each thing.** Plan editing, decisions, and scenarios are separate tabs; a
-  scenario is never a place where you edit the plan by accident.
-* **Scope is explicit.** When an item belongs to an alternative it shows a badge
-  ("only in: Rental condo → Sell this spring").
+* **One place for each thing.** One list edits everything; one table answers everything.
+  Nothing has to be remembered from another screen.
+* **Scope is explicit.** While a what-if is being edited the list is tinted in its color and
+  says so; changed rows are marked; an item that only a what-if switches on says which.
+* **Nothing shifts while you type.** Messages that come and go sit below the chart.
 * **Progressive disclosure.** Common fields first; tax, growth, waterfall, and ownership links
-  in "More".
-* **Mobile is first-class.** Charts and the scorecard work on a phone; the editor is a sheet.
+  in "More"; details under the chart are folded.
+* **Mobile is first-class.** The list is a bottom drawer on a phone.
 * **Local-first.** Autosave in the browser, JSON export/import, and (phase 2) server sync.
 
 ## 6. Back-of-envelope taxes
@@ -224,8 +235,9 @@ decisions, not tax filing.
 
 ## 7. Persistence and sync
 
-* **Phase 1 (now):** the whole plan is one JSON document (`schema: "paths/1"`) autosaved to
-  local storage, with export/import and an importer for the old Forecast format (accounts,
+* **Phase 1 (now):** the whole plan is one JSON document (`schema: "paths/2"`) autosaved to
+  local storage (plans saved as `paths/1`, with decisions and scenarios, are upgraded to
+  what-ifs on load; the old copy is left untouched under its old key), with export/import and an importer for the old Forecast format (accounts,
   loans, transactions, units/price targets, fees, groups, contingent links, sale dates). The
   importer keeps list order, folded groups, plotted accounts/debts and the chart range, and by
   default upgrades old workarounds: net pay that steps up ≈6.2% of gross each year becomes a
@@ -242,9 +254,10 @@ decisions, not tax filing.
 ## 8. What else makes this a killer app (roadmap)
 
 1. **Actuals history chart** — plot past check-ins against what each plan predicted (check-ins themselves are done).
-2. **Decision templates** — guided "Sell vs rent a property", "Pay off a debt early",
-   "Liquidate equity on a schedule", "Buy a house", "Refinance" wizards that create the
-   decision, its alternatives, and the items in one step.
+2. **Equity grants** — RSU and ISO grants as first-class items: a number of shares, a vesting
+   schedule (quarterly or not), a strike price for options, and a strategy (sell at vest,
+   exercise and hold, exercise and sell) that feeds each year's April tax calculation.
+   Strategies are ordinary fields, so comparing them is an ordinary what-if.
 3. **Monte Carlo** on market assumptions — probability of a cash shortfall and P10/P50/P90
    wealth bands instead of three hand-picked paths.
 4. **Sensitivity (tornado)** — which assumptions move end wealth the most.
@@ -258,7 +271,8 @@ decisions, not tax filing.
 
 * Static site on GitHub Pages; **no build step** (native ES modules).
 * UI: Preact + htm (vendored, ~15 KB). Charts: uPlot (vendored, fast with 10k-point series).
-* `src/engine/` — pure modules: schedules, prices, simulate, metrics, compare, tax, legacy import.
+* `src/engine/` — pure modules: schedules, prices, simulate, compile, what-ifs, metrics, payroll,
+  upgrade from older plans, legacy import.
 * `src/ui/` — components; `src/store.js` — state, undo, persistence.
 * Tests: `node --test` against the engine, including a parity test that imports the old app's
   embedded plan and checks the new engine lands close to the old engine's numbers.
@@ -267,18 +281,22 @@ decisions, not tax filing.
 
 ## 10. Precise rules (from design review)
 
-**Scenario compilation.** `compile(plan, scenario) → { plan', diagnostics }`:
+**Compilation.** `compile(plan, { whatIfs, cases }) → { plan', diagnostics }`:
 
-1. Resolve the scenario chain (`basedOn`), child values winning; cycles are an error.
-2. Pick one alternative per decision (scenario choice → decision default) and one case per
-   assumption (stress-test override → scenario choice → assumption default).
-3. Keep an item only if its `when` predicate holds. `when` maps a decision to **a list** of
-   alternatives (`{ condo: ['rent', 'keep'] }`), so one item can belong to several
-   alternatives; multiple decisions are ANDed.
-4. Apply field patches from chosen alternatives, then the chosen assumption cases, then the
-   scenario's own tweaks. Two chosen alternatives patching the same field is reported as a
-   **conflict**; a patch to a missing item or field is reported as **stale**. Nothing is
-   silently dropped.
+1. Pick one case per outlook (override → the outlook's case in use → its first case) and
+   apply that case's value changes.
+2. Apply the changes of each selected what-if, in plan order. A change sets one field
+   (`"amount"`, `"schedule.end"`, `"enabled"`…); a null value clears the field. Two selected
+   what-ifs setting the same field to different values is reported as a **conflict** (the
+   later one wins); a change to an item that no longer exists is reported as **stale**.
+   Nothing is silently dropped.
+3. Only then drop switched-off items, so a what-if can switch things on as well as off.
+
+**Editing inside a what-if.** Setting a field records a change, or removes it when the value
+equals the plan's. A change to a whole object (e.g. `pay`) absorbs later edits inside it. An
+item added inside a what-if is stored switched off with `madeFor: <what-if>` plus a change
+that switches it on; deleting the what-if deletes those items, and "Make it the plan" keeps
+them.
 
 **Ownership.** Assets have explicit `ownedFrom` (default: as-of date) and end at their sale
 date. `whileOwned` flows run on days `ownedFrom ≤ d < saleDate`. A `buy` event activates an
@@ -311,16 +329,11 @@ overridable per event, e.g. short-term). Lot-level tracking is on the roadmap.
 **Taxable income flows.** A flow can be marked as taxed at the ordinary rate (e.g. rental
 income), so its net amount lands in the account.
 
-**Lenses and verdicts.** Three balances are reported separately: *operating cash* (cash
+**Lenses and effects.** Three balances are reported separately: *operating cash* (cash
 accounts), *accessible* (cash + after-tax value of brokerage/equity), and *after-tax net
-worth*. Verdicts use after-tax net worth in today's dollars and never call a difference
-"negligible" if either scenario breaches the cash floor. Crossovers report both the first and
-the last crossing. Stress tests vary exactly one assumption and hold every other choice
-constant across scenarios.
+worth*. A what-if's effect is the difference in the chosen lens on the last day of the visible
+range, together with the lowest operating cash up to that day (never one without the other).
+Checking against an outlook varies exactly that outlook, for the plan and the what-if alike.
 
 **Changing expenses over time.** Flows support dated **amount steps** (`$2,000/mo until Sep
 2027, then $500`) in addition to annual escalation.
-
-**Quick alternatives.** "Make a decision from these items" turns a selection (e.g. everything
-in the *Rental condo* group) into a *Keep* alternative and creates a paired *Sell* alternative with
-a sale event, so the A/B setup takes one step.

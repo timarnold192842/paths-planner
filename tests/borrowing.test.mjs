@@ -15,7 +15,7 @@ const plan = extra => normalizePlan({
   accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 20000 }],
   ...extra
 });
-const run = p => simulate(compile(p, 'baseline').plan);
+const run = p => simulate(compile(p).plan);
 
 test('0% promo card: fee added to balance, minimum payments, no interest during promo, payoff at the end', () => {
   const r = run(plan({ debts: [{
@@ -95,17 +95,17 @@ test('drawing from a credit line deliberately (transfer from a debt)', () => {
 
 test('attribution adds up to the change in net worth and leaves nothing unexplained for the demo plan', () => {
   const p = normalizePlan(demoPlan());
-  for (const s of p.scenarios) {
-    const r = simulate(compile(p, s.id).plan, { ledger: false });
+  for (const ids of [[], ...p.whatIfs.map(w => [w.id])]) {
+    const r = simulate(compile(p, { whatIfs: ids }).plan, { ledger: false });
     const totals = attributionUpTo(r, r.attribution.years);
     let sum = 0;
     let other = 0;
     for (const b of totals.values()) { sum += b.total; if (b.kind === 'other') other += b.total; }
     const change = r.series.netWorth[r.N - 1] - r.series.netWorth[0];
     near(sum, change, 1);
-    assert.ok(Math.abs(other) < 1, `${s.name}: unexplained ${other}`);
+    assert.ok(Math.abs(other) < 1, `${ids[0] || 'plan'}: unexplained ${other}`);
     const kinds = new Set([...totals.values()].map(b => b.kind));
-    for (const k of ['income', 'spending', 'taxes', 'interest', 'growth']) assert.ok(kinds.has(k), `${s.name} has ${k}`);
+    for (const k of ['income', 'spending', 'taxes', 'interest', 'growth']) assert.ok(kinds.has(k), `${ids[0] || 'plan'} has ${k}`);
   }
 });
 
@@ -149,11 +149,11 @@ test('review fixes: amortization over the real term, safety net on transfers, no
   assert.equal(clr.debts.h[at(clr, '2026-04-01')], 0, 'no draw against a sold home');
   near(clr.accounts.cash[at(clr, '2026-04-01')], 300000 - 400000);
 
-  // switching a debt off in a scenario tweak works
-  const en = plan({ debts: [{ id: 'car', name: 'Car', balance: 9000, rate: 5, payment: 300 }], scenarios: [{ id: 'baseline', name: 'Baseline' }, { id: 'off', name: 'Off', patches: [{ id: 'car', field: 'enabled', value: false }] }] });
-  const off = simulate(compile(en, 'off').plan);
+  // switching a debt off in a what-if works
+  const en = plan({ debts: [{ id: 'car', name: 'Car', balance: 9000, rate: 5, payment: 300 }], whatIfs: [{ id: 'off', name: 'Off', changes: [{ id: 'car', field: 'enabled', value: false }] }] });
+  const off = simulate(compile(en, { whatIfs: ['off'] }).plan);
   assert.equal(off.series.liabilities[0], 0);
-  assert.equal(compile(en, 'off').diagnostics.filter(d => d.code === 'stale-patch').length, 0);
+  assert.equal(compile(en, { whatIfs: ['off'] }).diagnostics.length, 0);
 });
 
 test('a purchase dated before the as-of date has already happened: balances are kept as entered', () => {
@@ -169,22 +169,22 @@ test('a purchase dated before the as-of date has already happened: balances are 
   assert.equal(r.series.netWorth[0], 113000);
 });
 
-test('check-in moves scenario-only loans whose dates passed to tomorrow, so they still start with their money', async () => {
+test('check-in moves what-if loans whose dates passed to tomorrow, so they still start with their money', async () => {
   const { rebaseline } = await import('../src/engine/rebaseline.js');
   const { addMonths, toYMD } = await import('../src/engine/dates.js');
   const p = normalizePlan(demoPlan());
   const later = toYMD(addMonths(D(p.asOf), 4));
-  const before = simulate(compile(p, 'baseline').plan, { ledger: false });
+  const before = simulate(compile(p).plan, { ledger: false });
   const i = Math.round((D(later) - D(p.asOf)) / 86400000);
   const balances = {};
-  for (const a of compile(p, 'baseline').plan.accounts) balances[a.id] = before.accounts[a.id][i] / (a.unitId ? before.units[a.unitId][i] : 1);
-  for (const d of compile(p, 'baseline').plan.debts) balances[d.id] = before.debts[d.id][i];
+  for (const a of compile(p).plan.accounts) balances[a.id] = before.accounts[a.id][i] / (a.unitId ? before.units[a.unitId][i] : 1);
+  for (const d of compile(p).plan.debts) balances[d.id] = before.debts[d.id][i];
   const { plan: q, shifted, passed } = rebaseline(p, { balances }, later);
   assert.equal(q.asOf, later);
   assert.deepEqual(shifted.map(x => x.id).sort(), ['heloc', 'payoff-car', 'promo-card']);
   assert.ok(passed.some(x => x.id === 'remodel') === false, 'flows are not events');
-  const base = simulate(compile(q, 'baseline').plan, { ledger: false });
-  const heloc = simulate(compile(q, 's-heloc').plan, { ledger: false });
+  const base = simulate(compile(q).plan, { ledger: false });
+  const heloc = simulate(compile(q, { whatIfs: ['w-heloc'] }).plan, { ledger: false });
   near(heloc.series.netWorth[0], base.series.netWorth[0], 1);
   near(heloc.debts.heloc[1], 45000, 1);
 });

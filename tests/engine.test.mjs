@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { occurrences } from '../src/engine/schedule.js';
 import { parseYMD, toYMD } from '../src/engine/dates.js';
 import { pricePath } from '../src/engine/prices.js';
-import { compile, scenarioDiff } from '../src/engine/compile.js';
+import { compile } from '../src/engine/compile.js';
+import { conflicts } from '../src/engine/whatif.js';
 import { simulate, amountAt } from '../src/engine/simulate.js';
 import { normalizePlan } from '../src/engine/model.js';
-import { runScenario, compareRuns, crossovers, stressTest } from '../src/engine/metrics.js';
+import { runPlan, effect, deltaSeries, crossovers, stressTest } from '../src/engine/metrics.js';
 
 const D = parseYMD;
 const ymds = list => list.map(toYMD);
@@ -69,48 +70,39 @@ const valueOn = (run, id, ymd) => run.accounts[id][Math.round((D(ymd) - D(run.st
 const seriesOn = (run, key, ymd) => run.series[key][Math.round((D(ymd) - D(run.start)) / 86400000)];
 
 // ---------- compile ----------
-test('items can belong to several alternatives; decisions are ANDed', () => {
+test('what-ifs switch items on and off and change values; the plan itself is untouched', () => {
   const plan = basePlan({
-    decisions: [
-      { id: 'house', name: 'House', defaultAlt: 'keep', alternatives: [{ id: 'keep', name: 'Keep' }, { id: 'rent', name: 'Rent' }, { id: 'sell', name: 'Sell' }] },
-      { id: 'loan', name: 'Loan', defaultAlt: 'normal', alternatives: [{ id: 'normal', name: 'Normal' }, { id: 'early', name: 'Early' }] }
-    ],
     flows: [
-      { id: 'tax', name: 'Property tax', amount: 100, schedule: { freq: 'monthly', start: '2026-01-15' }, when: { house: ['keep', 'rent'] } },
-      { id: 'combo', name: 'Only rent + early', amount: 1, schedule: { freq: 'once', start: '2026-02-01' }, when: { house: ['rent'], loan: ['early'] } }
+      { id: 'tax', name: 'Property tax', amount: 100, schedule: { freq: 'monthly', start: '2026-01-15' } },
+      { id: 'rent', name: 'Rent income', amount: 900, schedule: { freq: 'monthly', start: '2026-01-01' }, to: 'cash', enabled: false }
     ],
-    scenarios: [
-      { id: 'baseline', name: 'Baseline' },
-      { id: 'sell', name: 'Sell', choices: { house: 'sell' } },
-      { id: 'rentEarly', name: 'Rent + early', choices: { house: 'rent', loan: 'early' } }
+    whatIfs: [
+      { id: 'sell', name: 'Sell', changes: [{ id: 'tax', field: 'enabled', value: false }] },
+      { id: 'let', name: 'Rent it out', changes: [{ id: 'rent', field: 'enabled', value: true }, { id: 'tax', field: 'amount', value: 150 }, { id: 'tax', field: 'schedule.end', value: '2027-01-01' }] }
     ]
   });
-  assert.deepEqual(compile(plan, 'baseline').plan.flows.map(f => f.id), ['tax']);
-  assert.deepEqual(compile(plan, 'sell').plan.flows.map(f => f.id), []);
-  assert.deepEqual(compile(plan, 'rentEarly').plan.flows.map(f => f.id), ['tax', 'combo']);
+  assert.deepEqual(compile(plan).plan.flows.map(f => f.id), ['tax']);
+  assert.deepEqual(compile(plan, { whatIfs: ['sell'] }).plan.flows.map(f => f.id), []);
+  const c = compile(plan, { whatIfs: ['let'] }).plan;
+  assert.deepEqual(c.flows.map(f => [f.id, f.amount, f.schedule.end]), [['tax', 150, '2027-01-01'], ['rent', 900, undefined]]);
+  assert.equal(plan.flows[0].amount, 100);
 });
 
-test('conflicting patches and stale references are reported, and inheritance works', () => {
+test('what-ifs that disagree are reported and the later one wins; missing items are flagged', () => {
   const plan = basePlan({
     debts: [{ id: 'mort', name: 'Mortgage', balance: 1000, rate: 0, payment: 10 }],
-    decisions: [
-      { id: 'a', name: 'A', defaultAlt: 'x', alternatives: [{ id: 'x', name: 'X', patches: [{ id: 'mort', field: 'payoffDate', value: '2027-01-01' }] }] },
-      { id: 'b', name: 'B', defaultAlt: 'y', alternatives: [{ id: 'y', name: 'Y', patches: [{ id: 'mort', field: 'payoffDate', value: '2028-01-01' }, { id: 'gone', field: 'amount', value: 1 }] }] }
-    ],
-    scenarios: [
-      { id: 'baseline', name: 'Baseline' },
-      { id: 'child', name: 'Child', basedOn: 'baseline', patches: [{ id: 'mort', field: 'payment', value: 99 }] },
-      { id: 'loop1', name: 'L1', basedOn: 'loop2' },
-      { id: 'loop2', name: 'L2', basedOn: 'loop1' }
+    whatIfs: [
+      { id: 'a', name: 'A', changes: [{ id: 'mort', field: 'payoffDate', value: '2027-01-01' }] },
+      { id: 'b', name: 'B', changes: [{ id: 'mort', field: 'payoffDate', value: '2028-01-01' }, { id: 'gone', field: 'amount', value: 1 }, { id: 'mort', field: 'payment', value: 99 }] }
     ]
   });
-  const c = compile(plan, 'child');
+  const c = compile(plan, { whatIfs: ['a', 'b'] });
   assert.equal(c.plan.debts[0].payoffDate, '2028-01-01');
   assert.equal(c.plan.debts[0].payment, 99);
   assert.ok(c.diagnostics.some(d => d.code === 'conflict'));
-  assert.ok(c.diagnostics.some(d => d.code === 'stale-patch'));
-  assert.ok(compile(plan, 'loop1').diagnostics.some(d => d.code === 'cycle'));
-  assert.deepEqual(scenarioDiff(plan, 'baseline', 'child').map(l => l.kind), ['tweak']);
+  assert.ok(c.diagnostics.some(d => d.code === 'stale-change'));
+  assert.deepEqual(conflicts(plan, ['a', 'b']).map(x => x.field), ['payoffDate']);
+  assert.equal(compile(plan, { whatIfs: ['a'] }).diagnostics.length, 0);
 });
 
 // ---------- simulate ----------
@@ -119,7 +111,7 @@ test('cash grows daily-compounded and expenses reduce it', () => {
     accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 10000, growth: 10 }],
     flows: [{ id: 'rent', name: 'Rent', amount: 1000, schedule: { freq: 'monthly', start: '2026-01-01' } }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   near(valueOn(run, 'cash', '2026-01-01'), 10000);
   // 12 payments in 2026 after Jan 1 (Feb..Dec = 11) plus growth; just sanity-check direction and magnitude.
   const v = valueOn(run, 'cash', '2026-12-31');
@@ -134,7 +126,7 @@ test('waterfall: college paid from the 529 first, then cash; qualified withdrawa
     ],
     flows: [{ id: 'college', name: 'College', amount: 25000, schedule: { freq: 'annual', start: '2026-09-01' }, from: ['529'], qualified: 'education' }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   near(valueOn(run, '529', '2026-09-01'), 5000);
   near(valueOn(run, 'cash', '2026-09-01'), 100000);
   near(valueOn(run, '529', '2027-09-01'), 0);
@@ -152,7 +144,7 @@ test('non-qualified traditional withdrawals are grossed up for income tax and th
     ],
     flows: [{ id: 'roof', name: 'Roof', amount: 7000, schedule: { freq: 'once', start: '2026-06-01' }, from: ['ira'] }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   // age 46 → 20% ordinary + 10% penalty → need 7000 / 0.7 = 10000 gross
   near(valueOn(run, 'ira', '2026-06-01'), 90000);
   near(valueOn(run, 'cash', '2026-06-01'), 0);
@@ -169,7 +161,7 @@ test('selling a property pays its mortgage, taxes the gain, and stops its carryi
     flows: [{ id: 'ptax', name: 'Property tax', amount: 500, schedule: { freq: 'monthly', start: '2026-01-15' }, whileOwned: 'house' }],
     events: [{ id: 'sale', type: 'sell', assetId: 'house', date: '2026-06-01', costPct: 6 }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   // costs 24,000 → proceeds 376,000; mortgage 250,000; gain 400k−24k−300k = 76,000 → tax 7,600
   const before = valueOn(run, 'cash', '2026-05-31');
   near(valueOn(run, 'cash', '2026-06-01') - before, 376000 - 250000 - 7600);
@@ -190,7 +182,7 @@ test('equity: vests add shares at vest-price basis (net of withholding); dollar 
     flows: [{ id: 'vest', name: 'RSU', amount: 100, unitId: 'aur', withholdPct: 30, schedule: { freq: 'once', start: '2026-07-02' }, to: 'stock' }],
     events: [{ id: 'pull', type: 'liquidate', assetId: 'stock', mode: 'usd', amount: 4000, schedule: { freq: 'once', start: '2027-01-01' } }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   // Vest on ~Jul 2 at ≈ $15: 70 shares, basis += ~1,050
   const sharesAfterVest = valueOn(run, 'stock', '2026-07-02') / run.units.aur[Math.round((D('2026-07-02') - D('2026-01-01')) / 86400000)];
   near(sharesAfterVest, 1070, 0.001);
@@ -207,7 +199,7 @@ test('debts amortize with payments, stop at zero, and pay off on the payoff date
       { id: 'big', name: 'Big', balance: 10000, rate: 0, payment: 100, paymentDay: 1, payoffDate: '2026-04-01' }
     ]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   const i = ymd => Math.round((D(ymd) - D('2026-01-01')) / 86400000);
   assert.equal(run.debts.small[i('2026-04-01')], 0);
   near(valueOn(run, 'cash', '2026-04-01'), 50000 - 250 - 10000);
@@ -224,7 +216,7 @@ test('a buy event activates a pre-declared asset and mortgage', () => {
     flows: [{ id: 'ins', name: 'Insurance', amount: 100, schedule: { freq: 'monthly', start: '2026-01-10' }, whileOwned: 'newhome' }],
     events: [{ id: 'b', type: 'buy', assetId: 'newhome', debtId: 'newmort', date: '2026-03-01', price: 500000, closingPct: 2, loanAmount: 400000 }]
   });
-  const run = simulate(compile(plan, 'baseline').plan);
+  const run = simulate(compile(plan).plan);
   assert.equal(valueOn(run, 'newhome', '2026-02-28'), 0);
   near(valueOn(run, 'newhome', '2026-03-01'), 500000);
   near(valueOn(run, 'cash', '2026-03-01'), 200000 - 110000);
@@ -237,7 +229,7 @@ test('only the primary cash account can go negative; shortfalls are measured', (
     accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 1000 }, { id: 'b', name: 'Brokerage', kind: 'brokerage', balance: 500 }],
     flows: [{ id: 'x', name: 'Big bill', amount: 5000, schedule: { freq: 'once', start: '2026-02-01' }, from: ['b'] }]
   });
-  const r = runScenario(plan, 'baseline');
+  const r = runPlan(plan);
   near(valueOn(r.run, 'b', '2026-02-01'), 0);
   near(valueOn(r.run, 'cash', '2026-02-01'), 1000 - 4500);
   assert.equal(r.metrics.firstNegative, '2026-02-01');
@@ -245,7 +237,7 @@ test('only the primary cash account can go negative; shortfalls are measured', (
 });
 
 // ---------- compare ----------
-test('crossovers report first and last sign changes; verdict and stress test run', () => {
+test('crossovers report sign changes; effects are measured against the plan and under other outlook cases', () => {
   const dates = [0, 1, 2, 3, 4].map(n => D(`2026-01-0${n + 1}`));
   const cross = crossovers([0, 0, 0, 0, 0], [-5000, 5000, -5000, 5000, 5000], dates);
   assert.deepEqual(cross.map(c => c.direction), ['ahead', 'behind', 'ahead']);
@@ -254,16 +246,19 @@ test('crossovers report first and last sign changes; verdict and stress test run
     accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 20000, growth: 4 }],
     flows: [{ id: 'pay', name: 'Paycheck', amount: 600, schedule: { freq: 'monthly', start: '2026-01-15' }, to: 'cash' }],
     debts: [{ id: 'loan', name: 'Loan', balance: 15000, rate: 12, payment: 500 }],
-    decisions: [{ id: 'd', name: 'Loan', defaultAlt: 'n', alternatives: [{ id: 'n', name: 'Normal' }, { id: 'e', name: 'Pay off now', patches: [{ id: 'loan', field: 'payoffDate', value: '2026-01-02' }] }] }],
     assumptions: [{ id: 'r', name: 'Rates', defaultCase: 'lo', cases: [{ id: 'lo', name: 'Low', patches: [] }, { id: 'hi', name: 'High', patches: [{ id: 'cash', field: 'growth', value: 15 }] }] }],
-    scenarios: [{ id: 'baseline', name: 'Baseline' }, { id: 'early', name: 'Pay off', choices: { d: 'e' } }]
+    whatIfs: [{ id: 'early', name: 'Pay off now', changes: [{ id: 'loan', field: 'payoffDate', value: '2026-01-02' }] }]
   });
-  const a = runScenario(plan, 'baseline');
-  const b = runScenario(plan, 'early');
-  const [cmp] = compareRuns(a, [b], plan, 'netWorth');
-  assert.ok(cmp.endDelta > 0, 'paying off a 12% loan with 4% cash wins long-term');
-  assert.ok(cmp.liquidityDelta < 0, 'but near-term cash is lower');
-  const st = stressTest(plan, ['baseline', 'early'], 'r', 'baseline', 'netWorth');
+  const a = runPlan(plan);
+  const b = runPlan(plan, { whatIfs: ['early'] });
+  const e = effect(a.run, b.run, plan, 'netWorth');
+  assert.ok(e.delta > 0, 'paying off a 12% loan with 4% cash wins long-term');
+  assert.ok(e.lowDelta < 0, 'but the lowest cash is lower');
+  const oneYear = effect(a.run, b.run, plan, 'netWorth', 365);
+  assert.equal(oneYear.date, '2027-01-01');
+  assert.ok(oneYear.delta > 0 && oneYear.delta < e.delta, 'the effect is measured at the chosen day');
+  assert.equal(deltaSeries(a.run, b.run, plan, 'netWorth').delta.at(-1), e.delta);
+  const st = stressTest(plan, [{ whatIfs: ['early'] }], 'r', 'netWorth');
   assert.equal(st.rows.length, 2);
-  assert.ok(st.rows[1].cells[1].delta < st.rows[0].cells[1].delta, 'early payoff wins by less when cash earns 15%');
+  assert.ok(st.rows[1].cells[0].delta < st.rows[0].cells[0].delta, 'early payoff wins by less when cash earns 15%');
 });

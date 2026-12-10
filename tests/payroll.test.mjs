@@ -16,7 +16,7 @@ const plan = extra => normalizePlan({
   accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 20000 }, { id: 'k', name: '401(k)', kind: 'traditional', balance: 0 }],
   ...extra
 });
-const run = p => simulate(compile(p, 'baseline').plan);
+const run = p => simulate(compile(p).plan);
 const salary = (pay, extra = {}) => ({ id: 'pay', name: 'Salary', amount: 10000, schedule: { freq: 'semimonthly', start: '2026-01-01', days: [15, 'last'] }, to: 'cash', from: [], pay: { employer: 'Acme', fica: true, fedPct: 15, statePct: 0, deductions: [], ...pay }, ...extra });
 const paychecks = (r, year = '2026') => r.ledger.filter(l => l.item === 'pay' && l.kind === 'income' && l.date.startsWith(year));
 
@@ -115,17 +115,16 @@ test('the last year is partial when the horizon ends mid-year', () => {
   assert.ok(!r.taxYears[0].partial);
 });
 
-test('check-in does not credit pay from scenario-only jobs', () => {
+test('check-in does not credit pay from jobs that only a what-if switches on', () => {
   const p = plan({
     asOf: '2026-01-31',
-    decisions: [{ id: 'job', name: 'Job', alternatives: [{ id: 'stay', name: 'Stay' }, { id: 'move', name: 'Move' }] }],
-    scenarios: [{ id: 'baseline', name: 'Baseline', choices: { job: 'stay' } }, { id: 'mv', name: 'Move', choices: { job: 'move' } }],
+    whatIfs: [{ id: 'mv', name: 'Move', changes: [{ id: 'stay-pay', field: 'enabled', value: false }, { id: 'move-pay', field: 'enabled', value: true }] }],
     flows: [
-      salary({}, { id: 'stay-pay', when: { job: ['stay'] } }),
-      salary({}, { id: 'move-pay', when: { job: ['move'] }, schedule: { freq: 'semimonthly', start: '2026-03-01', days: [15, 'last'] } })
+      salary({}, { id: 'stay-pay' }),
+      salary({}, { id: 'move-pay', enabled: false, madeFor: 'mv', schedule: { freq: 'semimonthly', start: '2026-03-01', days: [15, 'last'] } })
     ]
   });
-  const out = rebaseline(p, { balances: {} }, '2026-06-30', { referenceId: 'baseline' }).plan;
+  const out = rebaseline(p, { balances: {} }, '2026-06-30').plan;
   near(out.flows.find(f => f.id === 'stay-pay').pay.ytdGross, 100000);
   assert.ok(!out.flows.find(f => f.id === 'move-pay').pay.ytdGross);
 });

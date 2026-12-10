@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, money, cls } from './h.js';
 import { store } from '../store.js';
-import { ACCOUNT_KINDS, kindInfo, newId, clone, setPath, getPath } from '../engine/model.js';
+import { ACCOUNT_KINDS, kindInfo, newId, clone } from '../engine/model.js';
+import { setField, saveItem, addItem, removeItem, effectiveItem, findWhatIf, enabledBy } from '../engine/whatif.js';
 import { FREQUENCIES, describeSchedule, perYear } from '../engine/schedule.js';
 import { todayYMD } from '../engine/dates.js';
 import { PAYMENT_RULES } from '../engine/simulate.js';
@@ -13,17 +14,56 @@ export function Field({ label, hint, children, wide }) {
   return html`<label class=${cls('field', wide && 'wide')}><span>${label}</span>${children}${hint ? html`<span class="hint">${hint}</span>` : null}</label>`;
 }
 
-export function Num({ value, onInput, step = 'any', placeholder, min }) {
-  return html`<input type="number" inputmode="decimal" step=${step} min=${min} placeholder=${placeholder}
-    value=${value ?? ''} onInput=${e => onInput(e.target.value === '' ? null : Number(e.target.value))} />`;
+// Inputs keep their own text while you type and report the value shortly after you stop (or
+// when you leave the field), so every keystroke doesn't re-run the plan.
+function useBuffered(value, onInput, parse, delay = 250) {
+  const show = v => (v == null ? '' : String(v));
+  const [text, setText] = useState(show(value));
+  const live = useRef({});
+  live.current.onInput = onInput;
+  live.current.value = value;
+  const focused = useRef(false);
+  useEffect(() => { if (!focused.current && live.current.pending == null) setText(show(value)); }, [value]);
+  const flush = () => {
+    clearTimeout(live.current.timer);
+    if (live.current.pending == null) return;
+    const t = live.current.pending;
+    live.current.pending = null;
+    const v = parse(t);
+    if (v !== undefined) live.current.onInput(v);
+  };
+  useEffect(() => flush, []);
+  return {
+    value: text,
+    onFocus: () => { focused.current = true; },
+    onBlur: () => { focused.current = false; if (live.current.pending == null) setText(show(live.current.value)); else flush(); },
+    onInput: e => {
+      const t = e.target.value;
+      setText(t);
+      live.current.pending = t;
+      clearTimeout(live.current.timer);
+      live.current.timer = setTimeout(flush, delay);
+    },
+    onKeyDown: e => { if (e.key === 'Enter') flush(); }
+  };
 }
 
-export function Text({ value, onInput, placeholder }) {
-  return html`<input type="text" value=${value ?? ''} placeholder=${placeholder} onInput=${e => onInput(e.target.value)} />`;
+// undefined = "not a usable value yet, don't report it".
+const parseNum = t => (t === '' ? null : Number.isFinite(Number(t)) ? Number(t) : undefined);
+
+export function Num({ value, onInput, step = 'any', placeholder, min }) {
+  const b = useBuffered(value, onInput, parseNum);
+  return html`<input type="number" inputmode="decimal" step=${step} min=${min} placeholder=${placeholder} ...${b} />`;
+}
+
+export function Text({ value, onInput, placeholder, label }) {
+  const b = useBuffered(value, onInput, t => t, 350);
+  return html`<input type="text" placeholder=${placeholder} aria-label=${label} ...${b} />`;
 }
 
 export function DateIn({ value, onInput }) {
-  return html`<input type="date" value=${value || ''} onInput=${e => onInput(e.target.value || undefined)} />`;
+  const b = useBuffered(value, onInput, t => t || null, 400);
+  return html`<input type="date" ...${b} />`;
 }
 
 export function Select({ value, onChange, options, empty }) {
@@ -65,9 +105,16 @@ export function Waterfall({ plan, value = [], onChange, fallbackNote = true, pla
   </div>`;
 }
 
-export function ScheduleEditor({ value, onChange }) {
+// onSet(key, value) reports one field at a time (so a what-if records "start date" rather than
+// "the whole schedule"); without it, onChange gets the whole schedule.
+export function ScheduleEditor({ value, onChange, onSet }) {
   const s = value || { freq: 'monthly', start: todayYMD() };
-  const set = (k, v) => onChange({ ...s, [k]: v });
+  const set = (k, v) => {
+    if (onSet) return onSet(k, v ?? null);
+    const next = { ...s, [k]: v };
+    if (v == null) delete next[k];
+    return onChange(next);
+  };
   const recurring = s.freq !== 'once';
   return html`<div class="form-grid">
     <${Field} label="How often"><${Select} value=${s.freq} onChange=${v => set('freq', v || 'monthly')} options=${FREQUENCIES.map(f => ({ value: f.id, label: f.label }))} /><//>
@@ -94,41 +141,6 @@ function StepsEditor({ steps = [], onChange }) {
   </div>`;
 }
 
-// Which decision alternatives this item belongs to (empty = always).
-export function WhenEditor({ plan, value, onChange }) {
-  const when = value || {};
-  if (!plan.decisions.length) return html`<p class="small muted">Create a decision to make items exist only in some alternatives.</p>`;
-  return html`<div class="stack" style="gap:10px">
-    ${plan.decisions.map(d => {
-      const sel = when[d.id] || [];
-      const toggle = altId => {
-        const next = sel.includes(altId) ? sel.filter(x => x !== altId) : [...sel, altId];
-        const w = { ...when };
-        if (next.length) w[d.id] = next; else delete w[d.id];
-        onChange(Object.keys(w).length ? w : undefined);
-      };
-      return html`<div key=${d.id}>
-        <div class="small" style="font-weight:650;margin-bottom:4px">${d.name}</div>
-        <div class="row">
-          <span class=${cls('chip', !sel.length && 'on')} role="button" tabindex="0" onClick=${() => { const w = { ...when }; delete w[d.id]; onChange(Object.keys(w).length ? w : undefined); }}>Any choice</span>
-          ${d.alternatives.map(a => html`<span class=${cls('chip', sel.includes(a.id) && 'on')} role="button" tabindex="0" onClick=${() => toggle(a.id)}>${a.name}</span>`)}
-        </div>
-      </div>`;
-    })}
-  </div>`;
-}
-
-// Short label for the alternatives an item belongs to ("Only if: Sell this spring").
-export function whenLabel(plan, when, verbose = false) {
-  if (!when) return '';
-  return Object.entries(when).map(([dId, alts]) => {
-    const d = plan.decisions.find(x => x.id === dId);
-    if (!d) return null;
-    const names = alts.map(a => d.alternatives.find(x => x.id === a)?.name || '?').join(' / ');
-    return verbose ? `${d.name}: ${names}` : names;
-  }).filter(Boolean).join(' · ');
-}
-
 // ---------- item sheet ----------
 const TITLES = { accounts: 'account', debts: 'debt', flows: 'cash flow', events: 'event', units: 'price model' };
 
@@ -139,73 +151,68 @@ export function blankItem(coll, plan, extra = {}) {
     case 'accounts': return { id: newId('acct'), name: 'New account', kind: 'brokerage', balance: 0, growth: 6, tags: [], ...extra };
     case 'debts': return { id: newId('debt'), name: 'New debt', balance: 0, rate: 5, payment: 0, paymentDay: 1, payFrom: [], ...extra };
     case 'flows': return { id: newId('flow'), name: 'New expense', amount: 100, growth: 0, schedule: { freq: 'monthly', start: today }, from: [], to: null, steps: [], ...extra };
-    case 'events': return { id: newId('evt'), type: 'sell', name: 'Sell an asset', date: today, costPct: 6, ...extra };
+    case 'events': return { id: newId('evt'), type: 'sell', name: 'Sell an asset', assetId: plan.accounts.find(a => a.kind === 'property' || a.kind === 'other')?.id, date: today, costPct: 6, ...extra };
     case 'units': return { id: newId('unit'), name: 'New stock', symbol: 'TICK', price: 10, growth: 0, paths: {}, ...extra };
     default: return { id: newId('x'), ...extra };
   }
   void cash;
 }
 
-export function ItemSheet({ coll, id, draftItem, onClose }) {
+// The full editor for one item, shown inside the list panel beside the chart. Every edit
+// applies straight away (and can be undone); with a what-if selected, edits are recorded as
+// that what-if's changes instead of changing the plan.
+export function ItemEditor({ coll, id, whatIfId, onClose, onOpen }) {
   const plan = store.plan;
-  const existing = id ? (plan[coll] || []).find(x => x.id === id) : null;
-  const [d, setD] = useState(() => clone(existing || draftItem));
-  const isNew = !existing;
-  const set = (path, v) => setD(prev => { const n = clone(prev); setPath(n, path, v); return n; });
-  const get = path => getPath(d, path);
-
+  const base = (plan[coll] || []).find(x => x.id === id);
+  useEffect(() => { if (!base) onClose(); }, [!base]);
   useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    const onKey = e => { if (e.key === 'Escape' && !e.target.closest?.('input, textarea, select')) onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
+  if (!base) return null;
+  const w = findWhatIf(plan, whatIfId);
+  const d = effectiveItem(base, w);
+  const mine = !!w && base.madeFor === w.id;
+  const set = (path, v) => store.update(p => { setField(p, w?.id, coll, id, path, v); }, { coalesce: `${w?.id || ''}:${id}.${path}` });
+  // Forms that rebuild the whole item (direction, price targets) go through here.
+  const setD = fn => { const next = fn(clone(d)); store.update(p => { saveItem(p, w?.id, coll, next); }); };
+  const others = enabledBy(plan, id, w?.id);
+  const canSwitch = coll !== 'units';
+  const on = d.enabled !== false;
 
-  const save = () => {
-    store.update(p => {
-      const list = p[coll];
-      const i = list.findIndex(x => x.id === d.id);
-      if (i >= 0) list[i] = d; else list.push(d);
-    });
-    onClose();
-  };
   const remove = () => {
-    if (!confirm(`Delete "${d.name || TITLES[coll]}"? Scenarios that referred to it will show a warning.`)) return;
-    store.update(p => { p[coll] = p[coll].filter(x => x.id !== d.id); });
+    const onlyOff = w && !mine && coll !== 'units';
+    if (!onlyOff && !confirm(`Delete "${d.name || TITLES[coll]}"? You can undo this.`)) return;
+    store.update(p => { removeItem(p, w?.id, coll, id); });
     onClose();
   };
   const duplicate = () => {
     const copy = { ...clone(d), id: newId(coll.slice(0, 4)), name: `${d.name} (copy)` };
-    store.update(p => { p[coll].push(copy); });
-    onClose();
+    delete copy.madeFor;
+    store.update(p => { addItem(p, w?.id, coll, copy); });
+    onOpen({ coll, id: copy.id });
   };
 
-  return html`<div class="sheet-backdrop" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label=${`Edit ${TITLES[coll]}`}>
-      <div class="sheet-head">
-        <h3>${isNew ? `New ${TITLES[coll]}` : d.name || TITLES[coll]}</h3>
-        <button class="btn icon ghost" aria-label="Close" onClick=${onClose}>✕</button>
-      </div>
-      <div class="sheet-body">
-        ${coll === 'accounts' ? html`<${AccountForm} plan=${plan} d=${d} set=${set} get=${get} />` : null}
-        ${coll === 'debts' ? html`<${DebtForm} plan=${plan} d=${d} set=${set} />` : null}
-        ${coll === 'flows' ? html`<${FlowForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
-        ${coll === 'events' ? html`<${EventForm} plan=${plan} d=${d} set=${set} />` : null}
-        ${coll === 'units' ? html`<${UnitForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
-        ${coll !== 'units' ? html`<details class="more" open=${!!d.when}>
-          <summary>Only in some alternatives ${d.when ? html`<span class="badge blue">${whenLabel(plan, d.when, true)}</span>` : null}</summary>
-          <${WhenEditor} plan=${plan} value=${d.when} onChange=${v => set('when', v)} />
-        </details>` : null}
-        ${coll !== 'units' && coll !== 'accounts' ? html`<label class="check"><input type="checkbox" checked=${d.enabled !== false} onChange=${e => set('enabled', e.target.checked)} /> Included in the plan</label>` : null}
-      </div>
-      <div class="sheet-foot">
-        <div class="row">
-          ${!isNew ? html`<button class="btn danger" onClick=${remove}>Delete</button><button class="btn ghost" onClick=${duplicate}>Duplicate</button>` : null}
-        </div>
-        <div class="row">
-          <button class="btn" onClick=${onClose}>Cancel</button>
-          <button class="btn primary" onClick=${save}>${isNew ? 'Add' : 'Save'}</button>
-        </div>
-      </div>
+  return html`<div class="item-editor">
+    <div class="ie-head">
+      <button type="button" class="btn sm" onClick=${onClose}>‹ List</button>
+      <h3 title=${d.name}>${d.name || TITLES[coll]}</h3>
+      ${canSwitch ? html`<label class="ie-switch"><button type="button" role="switch" aria-checked=${on} aria-label=${on ? 'Switched on' : 'Switched off'} class=${cls('switch', on && 'on')} onClick=${() => set('enabled', !on)}><span></span></button><span class="small muted">${on ? 'On' : 'Off'}</span></label>` : null}
+    </div>
+    ${w ? html`<div class="ie-note small" style=${`border-color:${w.color}`}>${mine ? html`Exists only in the what-if <b>${w.name}</b>.` : html`Changes here apply only in the what-if <b>${w.name}</b>. Your plan keeps its own values.`}</div>`
+      : !on && others.length ? html`<div class="ie-note small">Off in your plan; switched on by ${others.map(x => `“${x.name}”`).join(', ')}.</div>` : null}
+    <div class="ie-body">
+      ${coll === 'accounts' ? html`<${AccountForm} plan=${plan} d=${d} set=${set} />` : null}
+      ${coll === 'debts' ? html`<${DebtForm} plan=${plan} d=${d} set=${set} />` : null}
+      ${coll === 'flows' ? html`<${FlowForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
+      ${coll === 'events' ? html`<${EventForm} plan=${plan} d=${d} set=${set} />` : null}
+      ${coll === 'units' ? html`<${UnitForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
+    </div>
+    <div class="ie-foot">
+      <button type="button" class="btn sm danger" onClick=${remove}>${w && !mine && coll !== 'units' ? 'Switch off here' : 'Delete'}</button>
+      <button type="button" class="btn sm ghost" onClick=${duplicate}>Duplicate</button>
+      <span class="small faint">Edits apply as you type · ⌘Z undoes</span>
     </div>
   </div>`;
 }
@@ -314,7 +321,7 @@ function FlowForm({ plan, d, set, setD }) {
       <${Field} label="Group"><${GroupSelect} plan=${plan} value=${d.group} onChange=${v => set('group', v)} /><//>
       ${dir !== 'expense' ? html`<${Field} label="Goes to"><${Select} value=${d.to} onChange=${v => set('to', v || null)} options=${toOptions} /><//>` : null}
     </div>
-    <div><div class="section-label">When</div><${ScheduleEditor} value=${d.schedule} onChange=${v => set('schedule', v)} /></div>
+    <div><div class="section-label">When</div><${ScheduleEditor} value=${d.schedule} onSet=${d.schedule ? (k, v) => set(`schedule.${k}`, v) : null} onChange=${v => set('schedule', v)} /></div>
     ${dir === 'income' && acctTo ? html`<div class="paybox">
       <label class="check"><input type="checkbox" checked=${!!d.pay} onChange=${e => set('pay', e.target.checked ? newPay(plan, d) : undefined)} />
         <span><b>This is a paycheck</b> <span class="small muted">— enter gross pay; payroll taxes, withholding and deductions come out automatically</span></span></label>
@@ -375,7 +382,7 @@ function PaycheckEditor({ plan, d, set, unit }) {
       <div class="stack" style="gap:8px">
         ${deds.map((x, i) => html`<div class="ded" key=${x.id}>
           <div class="ded-head">
-            <input type="text" value=${x.name} aria-label="Deduction name" onInput=${e => setDed(i, { name: e.target.value })} />
+            <${Text} value=${x.name} label="Deduction name" onInput=${v => setDed(i, { name: v })} />
             <button type="button" class="btn sm icon ghost" aria-label="Remove deduction" onClick=${() => setPay('deductions', deds.filter((_, j) => j !== i).map(o => (o.limitWith === x.id ? { ...o, limitWith: undefined } : o)))}>×</button>
           </div>
           <div class="form-grid">
@@ -443,7 +450,7 @@ function PayPreview({ plan, d, unit }) {
       </tbody>
     </table></div>
     ${notes.length ? html`<ul class="small paynotes">${notes.map(n => html`<li>${n}</li>`)}</ul>` : null}
-    <p class="small faint" style="margin:6px 0 0">Withholding is trued up each April against an estimate of the year's tax — see “Paychecks & taxes” on the Overview.</p>
+    <p class="small faint" style="margin:6px 0 0">Withholding is trued up each April against an estimate of the year's tax — see “Paychecks & taxes” under the chart.</p>
   </div>`;
 }
 const pay = d => d.pay || {};
@@ -538,4 +545,3 @@ function UnitForm({ plan, d, set, setD }) {
 }
 
 export { describeSchedule, flowDirection };
-void useMemo;

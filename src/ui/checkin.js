@@ -7,15 +7,14 @@ import { getRun } from './runs.js';
 import { todayYMD, parseYMD, formatDate, yearsBetween } from '../engine/dates.js';
 import { kindInfo } from '../engine/model.js';
 import { rebaseline } from '../engine/rebaseline.js';
-import { effectiveSelections, isActive } from '../engine/compile.js';
+import { enabledBy } from '../engine/whatif.js';
 import { navigate } from './nav.js';
 import { toast } from './toast.js';
 
 export function CheckIn() {
   const plan = store.plan;
   const today = todayYMD();
-  const refId = plan.scenarios[0]?.id;
-  const r = getRun(plan, refId);
+  const r = getRun(plan, {});
   const i = Math.max(0, Math.min(r.run.N - 1, Math.round((parseYMD(today) - parseYMD(plan.asOf)) / 86400000)));
   const compiled = r.compiled.plan;
 
@@ -35,10 +34,10 @@ export function CheckIn() {
   const [actual, setActual] = useState({});
   const [shift, setShift] = useState(true);
   const val = id => (actual[id] ?? Math.round((expected[id] ?? 0) * 100) / 100);
-  const choices = effectiveSelections(plan, refId).choices;
   const inGap = d => !!d && d > plan.asOf && d <= today;
-  const passed = plan.events.filter(e => e.enabled !== false && inGap(e.date) && isActive(e, choices, true));
-  const scenarioOnly = [...plan.debts.filter(d => inGap(d.start)), ...plan.events.filter(e => inGap(e.date))].filter(x => !isActive(x, choices, true));
+  const passed = plan.events.filter(e => e.enabled !== false && inGap(e.date));
+  // Dated items that are off in the plan and switched on by a what-if.
+  const whatIfOnly = [...plan.debts.filter(d => inGap(d.start)), ...plan.events.filter(e => inGap(e.date))].filter(x => x.enabled === false && enabledBy(plan, x.id).length);
   const days = Math.round((parseYMD(today) - parseYMD(plan.asOf)) / 86400000);
 
   const plannedNW = r.run.series.netWorth[i];
@@ -59,10 +58,10 @@ export function CheckIn() {
     for (const a of compiled.accounts) if (!(a.ownedFrom && a.ownedFrom > today)) balances[a.id] = val(a.id);
     for (const d of compiled.debts) if (!(d.start && d.start > today)) balances[d.id] = val(d.id);
     for (const u of compiled.units) prices[u.id] = val(u.id);
-    const res = rebaseline(plan, { balances, prices }, today, { shiftScenarioOnly: shift, referenceId: refId, plannedNetWorth: plannedNW, actualNetWorth: actualNW });
+    const res = rebaseline(plan, { balances, prices }, today, { shiftWhatIfs: shift, plannedNetWorth: plannedNW, actualNetWorth: actualNW });
     store.replace(res.plan);
-    toast(`Balances updated. You're ${signed(actualNW - plannedNW)} vs. what the plan expected.${res.shifted.length ? ` Moved ${res.shifted.length} scenario-only item(s) to tomorrow.` : ''}`, 'ok', 7000);
-    navigate('overview');
+    toast(`Balances updated. You're ${signed(actualNW - plannedNW)} vs. what the plan expected.${res.shifted.length ? ` Moved ${res.shifted.length} what-if item(s) to tomorrow.` : ''}`, 'ok', 7000);
+    navigate('');
   };
 
   const row = (id, name, sub, isDebt, unit) => {
@@ -83,17 +82,17 @@ export function CheckIn() {
         <h2>Check in</h2>
         <p>Enter today's real balances. Paths re-baselines the plan to today and keeps a record of how you're tracking against what it expected. Last updated ${formatDate(plan.asOf)}${days > 0 ? ` (${days} days ago)` : ''}.</p>
       </div>
-      <div class="row"><button class="btn" onClick=${() => navigate('overview')}>Cancel</button><button class="btn primary" onClick=${apply}>Update to today</button></div>
+      <div class="row"><button class="btn" onClick=${() => navigate('')}>Cancel</button><button class="btn primary" onClick=${apply}>Update to today</button></div>
     </div>
     <div class="kpis">
-      <div class="card kpi"><div class="label">Plan expected today</div><div class="value">${compact(plannedNW)}</div><div class="sub">Net worth · ${plan.scenarios[0]?.name}</div></div>
+      <div class="card kpi"><div class="label">Plan expected today</div><div class="value">${compact(plannedNW)}</div><div class="sub">Net worth · your plan as it is</div></div>
       <div class="card kpi"><div class="label">Your actual balances</div><div class="value">${compact(actualNW)}</div></div>
       <div class="card kpi"><div class="label">Difference</div><div class=${cls('value', actualNW - plannedNW >= 0 ? 'pos' : 'neg')}>${signed(actualNW - plannedNW)}</div><div class="sub">${days > 30 ? `≈ ${signed((actualNW - plannedNW) / Math.max(1, yearsBetween(parseYMD(plan.asOf), parseYMD(today)) * 12))}/month` : ''}</div></div>
     </div>
     ${passed.length ? html`<div class="notice"><span>⚠</span><div>These events in your plan were due between your last update and today, so they won't run again. Make sure today's balances reflect them: ${passed.map(e => `${e.name || e.type} (${formatDate(e.date)})`).join(', ')}.</div></div>` : null}
-    ${scenarioOnly.length ? html`<div class="notice info"><span>↻</span><div>
-      These alternatives were dated between your last update and today but aren't part of ${plan.scenarios[0]?.name}: ${scenarioOnly.map(x => `${x.name || x.type} (${formatDate(x.start || x.date)})`).join(', ')}.
-      <label class="check" style="margin-top:6px"><input type="checkbox" checked=${shift} onChange=${e => setShift(e.target.checked)} /> Move them to tomorrow so comparing them still means "do it now"</label>
+    ${whatIfOnly.length ? html`<div class="notice info"><span>↻</span><div>
+      These belong to what-ifs and were dated between your last update and today: ${whatIfOnly.map(x => `${x.name || x.type} (${formatDate(x.start || x.date)})`).join(', ')}.
+      <label class="check" style="margin-top:6px"><input type="checkbox" checked=${shift} onChange=${e => setShift(e.target.checked)} /> Move them to tomorrow so the what-if still means "do it now"</label>
     </div></div>` : null}
     <div class="card"><div class="scroll-x"><table class="tbl">
       <thead><tr><th>Account</th><th>Plan expected</th><th>Actual today</th><th>Difference</th></tr></thead>

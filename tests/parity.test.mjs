@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { legacyAvailable, legacyEmbedded, runLegacy } from './legacy-harness.mjs';
 import { importLegacy } from '../src/engine/legacy.js';
-import { runScenario } from '../src/engine/metrics.js';
+import { runPlan } from '../src/engine/metrics.js';
 
 const asOf = '2026-10-27';
 const skip = legacyAvailable ? false : 'old Forecast app not found next to this repo';
@@ -19,7 +19,7 @@ test('new engine matches the old engine within 0.05% over 30 years once known ol
   const old = runLegacy(data, asOf);
   const { plan } = importLegacy(data, { asOf, modernize: false });
   plan.settings.tax.enabled = false;
-  const r = runScenario(plan, 'baseline');
+  const r = runPlan(plan);
   assert.equal(r.run.N, old.nw.length);
   for (let i = 0; i < old.nw.length; i += 7) {
     const rel = Math.abs(r.run.series.netWorth[i] - old.nw[i]) / Math.abs(old.nw[i]);
@@ -33,7 +33,7 @@ test('importing fixes the old double-count of mortgage payments into same-named 
   const old = runLegacy(data, asOf);
   const { plan, report } = importLegacy(data, { asOf, modernize: false });
   plan.settings.tax.enabled = false;
-  const r = runScenario(plan, 'baseline');
+  const r = runPlan(plan);
   // The property whose same-named mortgage has the largest payment.
   const collided = data.loans.filter(l => data.accounts.some(a => a.name === l.name) && l.isEnabled !== false && Number(l.monthly_payment) > 0);
   const loan = collided.sort((a, b) => b.monthly_payment - a.monthly_payment)[0];
@@ -45,8 +45,7 @@ test('importing fixes the old double-count of mortgage payments into same-named 
   const yearOfPayments = loan.monthly_payment * 12;
   assert.ok(inflated > yearOfPayments * 0.85 && inflated < yearOfPayments * 1.15, `old app inflated the property by ${inflated.toFixed(0)} in a year (payments ≈ ${yearOfPayments})`);
   assert.ok(report.some(x => /both an account and a debt/.test(x.message)));
-  // The imported sale date became a decision with a ready-made comparison.
-  assert.equal(plan.decisions.length, 1);
-  assert.equal(plan.scenarios.length, 2);
-  assert.equal(plan.comparisons.length, 1);
+  // The imported sale date is in the plan, with a ready-made "keep it" what-if.
+  assert.equal(plan.whatIfs.length, 1);
+  assert.deepEqual(plan.whatIfs[0].changes.map(c => [c.field, c.value]), [['enabled', false]]);
 });

@@ -1,4 +1,4 @@
-// "Why": where a change in net worth comes from, and what drives the difference between scenarios.
+// "Why": where a change in net worth comes from, and what drives the difference a what-if makes.
 import { html, compact, signed, cls } from './h.js';
 import { attributionUpTo } from '../engine/simulate.js';
 import { durationLabel } from './chart.js';
@@ -38,7 +38,7 @@ function Bars({ rows, max }) {
   </div>`)}</div>`;
 }
 
-// One scenario: where the net-worth change over `years` came from.
+// One run: where the net-worth change over `years` came from.
 export function Breakdown({ run, years }) {
   const { byKind, items } = summarize(run, years);
   const rows = KIND_ORDER.filter(k => Math.abs(byKind[k]) >= 1).map(k => ({ label: KIND_META[k].label, value: byKind[k], color: KIND_META[k].color }));

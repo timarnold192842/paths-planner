@@ -1,4 +1,4 @@
-// Summary metrics for one simulation run, and A/B comparison between runs.
+// Summary metrics for one simulation run, and the effect of a what-if against the plan.
 
 import { addYears, toYMD, yearsBetween, parseYMD } from './dates.js';
 import { compile } from './compile.js';
@@ -109,92 +109,70 @@ export function crossovers(a, b, dates, threshold = 1000) {
   return out;
 }
 
-export function runScenario(plan, scenarioId, opts = {}) {
-  const compiled = compile(plan, scenarioId, opts);
-  const run = simulate(compiled.plan, { ledger: opts.ledger });
-  return { scenarioId, compiled, run, metrics: metrics(run, compiled.plan) };
+// Run the plan under a selection: { whatIfs: [ids], cases: { outlookId: caseId }, ledger }.
+export function runPlan(plan, sel = {}) {
+  const compiled = compile(plan, sel);
+  const run = simulate(compiled.plan, { ledger: sel.ledger });
+  return { sel, compiled, run, metrics: metrics(run, compiled.plan) };
 }
 
-// Compare challengers against a reference. Returns per-challenger verdicts and deltas.
-export function compareRuns(ref, others, plan, lensId = 'afterTaxReal') {
+// Lowest operating cash between day 0 and day `i1`, and when.
+export function lowestCash(run, i1 = run.N - 1) {
+  const cash = run.series.cash;
+  let value = Infinity;
+  let at = 0;
+  for (let i = 0; i <= Math.min(i1, run.N - 1); i++) if (cash[i] < value) { value = cash[i]; at = i; }
+  return { value, date: toYMD(run.dates[at]) };
+}
+
+// What a selection does compared with a reference run, measured on day `i1` (the end of the
+// visible range): the difference in the chosen measure, and the lowest cash up to that day.
+export function effect(ref, other, plan, lensId = 'afterTaxReal', i1 = ref.N - 1) {
   const infl = plan.settings?.inflation;
-  const negligible = (Number(plan.settings?.negligiblePct) || 2) / 100;
-  const refSeries = lensSeries(ref.run, lensId, infl);
-  return others.map(o => {
-    const s = lensSeries(o.run, lensId, infl);
-    const delta = new Float64Array(s.length);
-    for (let i = 0; i < s.length; i++) delta[i] = s[i] - refSeries[i];
-    const cross = crossovers(refSeries, s, ref.run.dates);
-    const deltasAt = {};
-    for (const y of Object.keys(o.metrics.at)) {
-      const i = indexAtYears(ref.run, Number(y));
-      deltasAt[y] = delta[i];
-    }
-    const endDelta = delta[delta.length - 1];
-    const endRef = refSeries[refSeries.length - 1];
-    const endPct = Math.abs(endRef) > 1 ? endDelta / Math.abs(endRef) : 0;
-    const floor = o.metrics.floor;
-    const refBreach = ref.metrics.minCash.value < floor;
-    const oBreach = o.metrics.minCash.value < floor;
-    const liquidityDelta = o.metrics.minCashNear.value - ref.metrics.minCashNear.value;
-    const cashDelta1y = (o.metrics.at[1]?.cash ?? 0) - (ref.metrics.at[1]?.cash ?? 0);
-    const cashDelta3y = (o.metrics.at[3]?.cash ?? 0) - (ref.metrics.at[3]?.cash ?? 0);
-    const longTerm = Math.abs(endPct) < negligible ? 'negligible' : endDelta > 0 ? 'better' : 'worse';
-    return {
-      scenarioId: o.scenarioId,
-      delta,
-      crossovers: cross,
-      firstCrossover: cross[0] || null,
-      lastCrossover: cross[cross.length - 1] || null,
-      deltasAt,
-      endDelta,
-      endPct,
-      longTerm: longTerm === 'negligible' && (refBreach || oBreach) ? 'small' : longTerm,
-      liquidityDelta,
-      cashDelta1y,
-      cashDelta3y,
-      refBreach,
-      oBreach
-    };
-  });
+  const i = Math.max(0, Math.min(i1, ref.N - 1, other.N - 1));
+  const a = lensSeries(ref, lensId, infl);
+  const b = lensSeries(other, lensId, infl);
+  const delta = b[i] - a[i];
+  const floor = Number(plan.settings?.cashFloor) || 0;
+  const low = lowestCash(other, i);
+  const refLow = lowestCash(ref, i);
+  return {
+    date: toYMD(ref.dates[i]),
+    value: b[i],
+    refValue: a[i],
+    delta,
+    pct: Math.abs(a[i]) > 1 ? delta / Math.abs(a[i]) : 0,
+    low,
+    refLow,
+    lowDelta: low.value - refLow.value,
+    negative: low.value < 0,
+    belowFloor: low.value < floor
+  };
 }
 
-// Plain-language one-liner for a comparison row.
-export function verdictText(cmp, refName, oName, fmtMoney) {
-  const pct = `${(Math.abs(cmp.endPct) * 100).toFixed(1)}%`;
-  const parts = [];
-  if (cmp.longTerm === 'negligible') parts.push(`${oName} ends within ${pct} of ${refName} — negligible long-term`);
-  else if (cmp.longTerm === 'small') parts.push(`${oName} ends within ${pct} of ${refName} — little long-term difference`);
-  else parts.push(`${oName} ends ${fmtMoney(Math.abs(cmp.endDelta))} (${pct}) ${cmp.endDelta >= 0 ? 'above' : 'below'} ${refName}`);
-  if (Math.abs(cmp.liquidityDelta) >= 1000) {
-    parts.push(`its lowest cash in the next 3 years is ${fmtMoney(Math.abs(cmp.liquidityDelta))} ${cmp.liquidityDelta > 0 ? 'higher' : 'lower'}`);
-  }
-  const cushion = Math.abs(cmp.cashDelta1y) >= Math.abs(cmp.cashDelta3y) ? ['1 year', cmp.cashDelta1y] : ['3 years', cmp.cashDelta3y];
-  if (Math.abs(cushion[1]) >= 1000) {
-    parts.push(`it has ${fmtMoney(Math.abs(cushion[1]))} ${cushion[1] > 0 ? 'more' : 'less'} cash on hand after ${cushion[0]}`);
-  }
-  if (cmp.oBreach && !cmp.refBreach) parts.push('but it dips below your cash floor');
-  else if (!cmp.oBreach && cmp.refBreach) parts.push(`and it stays above the cash floor (${refName} doesn't)`);
-  if (cmp.lastCrossover) parts.push(`it ${cmp.lastCrossover.direction === 'ahead' ? 'pulls ahead' : 'falls behind'} for good around ${cmp.lastCrossover.date.slice(0, 7)}`);
-  return parts.join('; ') + '.';
+// The day-by-day difference between two runs in the chosen measure, with the days it flips sign.
+export function deltaSeries(ref, other, plan, lensId = 'afterTaxReal') {
+  const infl = plan.settings?.inflation;
+  const a = lensSeries(ref, lensId, infl);
+  const b = lensSeries(other, lensId, infl);
+  const delta = new Float64Array(b.length);
+  for (let i = 0; i < b.length; i++) delta[i] = b[i] - a[i];
+  return { delta, crossovers: crossovers(a, b, ref.dates) };
 }
 
-// Run every scenario under each case of one assumption, holding everything else constant.
-export function stressTest(plan, scenarioIds, assumptionId, refId, lensId = 'afterTaxReal') {
-  const asm = plan.assumptions.find(a => a.id === assumptionId);
+// Does the answer hold in other cases of one outlook? For each case, run the plan and every
+// selection under that case and measure each selection's effect on day `i1`.
+export function stressTest(plan, sels, assumptionId, lensId = 'afterTaxReal', i1) {
+  const asm = (plan.assumptions || []).find(a => a.id === assumptionId);
   if (!asm) return null;
-  const infl = plan.settings?.inflation;
   const rows = asm.cases.map(c => {
-    const runs = scenarioIds.map(id => runScenario(plan, id, { caseOverrides: { [assumptionId]: c.id }, ledger: false }));
-    const ref = runs.find(r => r.scenarioId === refId) || runs[0];
-    const refEnd = lensSeries(ref.run, lensId, infl).at(-1);
+    const cases = { [assumptionId]: c.id };
+    const ref = runPlan(plan, { whatIfs: [], cases, ledger: false }).run;
     return {
       caseId: c.id,
       caseName: c.name,
-      cells: runs.map(r => {
-        const end = lensSeries(r.run, lensId, infl).at(-1);
-        return { scenarioId: r.scenarioId, end, delta: end - refEnd, minCash: r.metrics.minCashNear.value, breach: r.metrics.minCash.value < r.metrics.floor };
-      })
+      ref: effect(ref, ref, plan, lensId, i1),
+      cells: sels.map(sel => effect(ref, runPlan(plan, { ...sel, cases: { ...(sel.cases || {}), ...cases }, ledger: false }).run, plan, lensId, i1))
     };
   });
   return { assumption: asm, rows };

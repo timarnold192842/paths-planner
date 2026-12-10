@@ -3,7 +3,8 @@
 //
 // Rows carry data-sort-id and data-sort-group; group headers carry data-sort-header (the group
 // key) so items can be dropped into an empty or collapsed group. The drag starts only from a
-// handle (DragHandle). `canDrop(dragId, group)` can veto moves between groups.
+// handle (DragHandle). A list that scrolls inside its own box marks that box data-sort-scroll.
+// `canDrop(dragId, group)` can veto moves between groups.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { html } from './h.js';
 
@@ -19,11 +20,12 @@ export function useSortable({ onMove, canDrop = () => true }) {
     if (!drag) return undefined;
     let raf = 0;
     let lastY = 0;
+    const box = state.current.drag.box;
     const scroll = () => {
       const edge = 60;
-      const h = window.innerHeight;
-      const dy = lastY < edge ? -(edge - lastY) / 3 : lastY > h - edge ? (lastY - (h - edge)) / 3 : 0;
-      if (dy) window.scrollBy(0, dy);
+      const r = box ? box.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      const dy = lastY < r.top + edge ? -(r.top + edge - lastY) / 3 : lastY > r.bottom - edge ? (lastY - (r.bottom - edge)) / 3 : 0;
+      if (dy && lastY) (box || window).scrollBy(0, dy);
       raf = requestAnimationFrame(scroll);
     };
     raf = requestAnimationFrame(scroll);
@@ -67,7 +69,7 @@ export function useSortable({ onMove, canDrop = () => true }) {
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    setDrag({ id, group });
+    setDrag({ id, group, box: e.currentTarget.closest('[data-sort-scroll]') });
   };
   const rowClass = id => (drag?.id === id ? 'dragging' : over?.id === id ? `drop-${over.pos}` : '');
   const headerClass = group => (drag && over?.header === (group ?? '') ? 'drop-into' : '');

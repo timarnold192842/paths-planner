@@ -1,16 +1,20 @@
-// "Edit plan" panel: the plan as a compact list docked beside the chart. Amounts, on/off and
-// dates are edited in place and the plan re-runs as you type; names open the full editor.
-// A strip at the top shows what the edits since opening did, with a one-click revert.
+// The list: the whole plan beside the chart, and the only place anything is edited. Amounts,
+// dates and on/off are edited in place and the chart follows as you type; a name opens the full
+// form in the same panel. While a what-if is being edited, every edit here is recorded as one
+// of its changes instead of changing the plan.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { html, money, compact, signed, cls } from './h.js';
+import { html, money, compact, cls } from './h.js';
 import { store, useUI } from '../store.js';
 import { describeSchedule, perYear } from '../engine/schedule.js';
 import { formatMonthYear, parseYMD, toYMD, addDays, addMonths, addYears, todayYMD } from '../engine/dates.js';
-import { effectiveSelections, isActive } from '../engine/compile.js';
-import { ItemSheet, flowDirection, whenLabel } from './editors.js';
-import { getRun, scenarioName } from './runs.js';
+import { ACCOUNT_KINDS } from '../engine/model.js';
+import { setField, addItem, resetItem, effectiveItem, changesFor, enabledBy, findWhatIf } from '../engine/whatif.js';
+import { ItemEditor, blankItem, flowDirection } from './editors.js';
+import { useSortable, DragHandle, moveItem } from './sortable.js';
+import { OutlookSheet } from './outlook.js';
+import { describeChange } from './describe.js';
 
-const TABS = [['flows', 'Cash flows'], ['accounts', 'Accounts'], ['debts', 'Debts'], ['events', 'Events']];
+const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
 
 // A number box that keeps its own text while focused and commits shortly after typing stops.
 function LiveNum({ value, onCommit, label, width = 92, suffix }) {
@@ -48,140 +52,187 @@ function Switch({ on, onChange, label }) {
   return html`<button type="button" role="switch" aria-checked=${on} aria-label=${label} class=${cls('switch', on && 'on')} onClick=${e => { e.stopPropagation(); onChange(!on); }}><span></span></button>`;
 }
 
-const edit = (coll, id, path, value) => store.update(p => {
-  const item = p[coll].find(x => x.id === id);
-  if (!item) return;
-  const keys = path.split('.');
-  let o = item;
-  for (const k of keys.slice(0, -1)) o = o[k] ??= {};
-  if (value === undefined || value === null && path !== 'enabled') delete o[keys.at(-1)]; else o[keys.at(-1)] = value;
-}, { coalesce: `${id}.${path}` });
+const EVENT_KIND = { sell: 'Sale', buy: 'Purchase', payoff: 'Payoff', liquidate: 'Share sale' };
 
-// Always the same size and layout (placeholders until something changes), so editing never
-// moves the list under your cursor.
-function Impact({ base, scenarioId, onRebase }) {
+export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
   const plan = store.plan;
-  const changed = base !== plan;
-  const a = changed ? getRun(base, scenarioId).metrics : null;
-  const b = changed ? getRun(plan, scenarioId).metrics : null;
-  const d10 = changed ? (b.at[10]?.afterTaxReal ?? 0) - (a.at[10]?.afterTaxReal ?? 0) : 0;
-  const dEnd = changed ? b.end.afterTaxReal - a.end.afterTaxReal : 0;
-  const dCash = changed ? b.minCashNear.value - a.minCashNear.value : 0;
-  const any = changed && [d10, dEnd, dCash].some(v => Math.abs(v) >= 0.5);
-  const cell = v => (any ? html`<b class=${Math.abs(v) < 1 ? '' : v > 0 ? 'pos' : 'neg'}>${signed(v)}</b>` : html`<b class="faint">—</b>`);
-  return html`<div class=${cls('impact', !any && 'quiet')} title=${`Change since you opened this panel · ${scenarioName(plan, scenarioId)} · after tax, today's dollars. Edits apply to every scenario.`}>
-    <div class="impact-row">
-      <span class="muted hide-sm">Since opening</span>
-      <span>10y ${cell(d10)}</span>
-      <span>${plan.horizonYears}y ${cell(dEnd)}</span>
-      <span>Low cash ${cell(dCash)}</span>
-    </div>
-    <div class="impact-actions">
-      <button type="button" class="btn sm" disabled=${!any} onClick=${() => { store.replace(base); onRebase(); }}>Revert</button>
-      <button type="button" class="btn sm ghost" disabled=${!any} title="Keep these edits and measure further changes from here" onClick=${onRebase}>Keep as new start</button>
-      <span class="small faint impact-note">${any && b.minCashNear.value < 0 ? html`<span class="neg">Cash ${compact(b.minCashNear.value)} ${formatMonthYear(b.minCashNear.date)}</span>` : 'Applies to all scenarios'}</span>
-    </div>
-  </div>`;
-}
-
-export function EditPanel({ scenarioId, onClose }) {
-  const plan = store.plan;
+  const w = findWhatIf(plan, whatIfId);
   const [tab, setTab] = useUI('panelTab', 'flows');
   const [q, setQ] = useState('');
-  const [sheet, setSheet] = useState(null);
-  const [open, setOpen] = useState(null); // id of the row showing more fields
+  const [more, setMore] = useState(null); // id of the row showing more fields
   const [collapsed, setCollapsed] = useUI('panelCollapsed', {});
-  const [base, setBase] = useState(() => store.plan);
-  const match = x => !q || (x.name || '').toLowerCase().includes(q.toLowerCase());
+  const [hideOff, setHideOff] = useUI('panelHideOff', false);
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const [outlooks, setOutlooks] = useState(false);
+  useEffect(() => { setOnlyChanged(false); }, [w?.id]);
+
+  const changed = useMemo(() => new Set((w?.changes || []).map(c => c.id)), [w]);
+  const eff = item => effectiveItem(item, w);
+  const edit = (coll, id, path, value) => store.update(p => { setField(p, w?.id, coll, id, path, value); }, { coalesce: `${w?.id || ''}:${id}.${path}` });
   const name = id => plan.accounts.find(a => a.id === id)?.name || plan.debts.find(d => d.id === id)?.name || '—';
+  const shown = item => {
+    const e = eff(item);
+    if (q && !(e.name || e.type || '').toLowerCase().includes(q.toLowerCase())) return false;
+    if (onlyChanged && !changed.has(item.id)) return false;
+    return !(hideOff && e.enabled === false && !changed.has(item.id));
+  };
+  const count = coll => plan[coll].filter(x => changed.has(x.id)).length;
 
-  const groups = useMemo(() => {
-    if (tab !== 'flows') return [];
-    return [...plan.groups, { id: '', name: 'Ungrouped' }].map(g => ({ ...g, items: plan.flows.filter(f => (f.group || '') === g.id && match(f)) })).filter(g => g.items.length);
-  }, [plan, tab, q]);
+  // ---- reordering and folding ----
+  const GROUPING = {
+    accounts: { groupOf: a => a.kind },
+    flows: { groupOf: f => f.group || '', setGroup: (f, g) => { if (g) f.group = g; else delete f.group; } }
+  };
+  const reorder = (id, target) => store.update(p => { p[tab] = moveItem(p[tab], id, target, GROUPING[tab] || {}); });
+  const sortable = useSortable({ onMove: reorder, canDrop: (id, group) => tab !== 'accounts' || plan.accounts.find(a => a.id === id)?.kind === group });
+  const canSort = !q && !onlyChanged;
+  const isOpen = key => q || onlyChanged || !collapsed[`${tab}:${key}`];
+  const groupHead = (key, label, n, right) => html`<button type="button" class=${cls('pgroup', sortable.headerClass(key))} data-sort-header=${key} aria-expanded=${!!isOpen(key)}
+      onClick=${() => setCollapsed({ ...collapsed, [`${tab}:${key}`]: !collapsed[`${tab}:${key}`] })}>
+      <span class="chev">${isOpen(key) ? '▾' : '▸'}</span>${label}<span class="faint">${right || n}</span>
+    </button>`;
 
-  const choices = useMemo(() => effectiveSelections(plan, scenarioId).choices, [plan, scenarioId]);
-
-  // `wide`: fields too big to share a line with the name (dates with nudges) go on their own line.
-  const row = (coll, item, fields, meta, more, wide = false) => {
-    const off = item.enabled === false;
-    // Gated by a decision this scenario didn't pick: switching it on/off changes nothing here.
-    const idle = !!item.when && !isActive(item, choices, true);
-    return html`<div class=${cls('prow', off && 'off', idle && 'idle', wide && 'wide')} key=${item.id}>
-      <${Switch} on=${!off} label=${`${off ? 'Include' : 'Exclude'} ${item.name}`} onChange=${v => edit(coll, item.id, 'enabled', v)} />
+  // One row. `build(e)` gets the item as it looks here (plan, or plan + this what-if).
+  const row = (coll, item, group, siblings, build) => {
+    const e = eff(item);
+    const { fields, meta, extra, wide } = build(e);
+    const off = e.enabled === false;
+    const isChanged = changed.has(item.id);
+    const mine = !!w && item.madeFor === w.id;
+    const others = item.enabled === false ? enabledBy(plan, item.id, w?.id) : [];
+    const label = e.name || e.type;
+    return html`<div class=${cls('prow', off && 'off', isChanged && 'changed', wide && 'wide', canSort && sortable.rowClass(item.id))} style=${isChanged ? `--wi:${w.color}` : ''} data-sort-id=${item.id} data-sort-group=${group} key=${item.id}>
+      <div class="prow-lead">
+        ${canSort ? html`<${DragHandle} label=${label} onPointerDown=${sortable.start(item.id, group)} onKeyMove=${dir => {
+          const k = siblings.indexOf(item.id) + dir;
+          if (k < 0 || k >= siblings.length) return;
+          reorder(item.id, { id: siblings[k], pos: dir < 0 ? 'before' : 'after', group });
+          requestAnimationFrame(() => document.querySelector(`[data-sort-id="${item.id}"] .drag-handle`)?.focus());
+        }} />` : null}
+        ${coll !== 'units' ? html`<${Switch} on=${!off} label=${`${off ? 'Switch on' : 'Switch off'} ${label}`} onChange=${v => edit(coll, item.id, 'enabled', v)} />` : null}
+      </div>
       <div class="prow-main">
-        <button type="button" class="prow-name" title="Open the full editor" onClick=${() => setSheet({ coll, id: item.id })}>${item.name || item.type}</button>
-        <div class="prow-meta">${meta}${item.when ? html` · <span class=${cls('badge', idle ? 'warn' : 'blue')} title=${idle ? `Not part of ${scenarioName(plan, scenarioId)}, so toggling it has no effect here. Switch to a scenario that picks this option to see it.` : ''}>${idle ? `Not in ${scenarioName(plan, scenarioId)} · ` : ''}Only if: ${whenLabel(plan, item.when)}</span>` : ''}</div>
+        <button type="button" class="prow-name" title="Open the full form" onClick=${() => onOpen({ coll, id: item.id })}>${label}</button>
+        <div class="prow-meta">${meta}</div>
+        ${mine ? html`<div class="prow-tags"><span class="badge wi">Only in this what-if</span></div>`
+          : others.length ? html`<div class="prow-tags"><span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span></div>`
+          : isChanged ? html`<div class="prow-tags"><span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span><button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button></div>` : null}
       </div>
       <div class="prow-fields">${fields}
-        ${more ? html`<button type="button" class=${cls('more-btn', open === item.id && 'on')} aria-expanded=${open === item.id} aria-label="More fields" title="Dates & growth" onClick=${() => setOpen(open === item.id ? null : item.id)}>⋯</button>` : null}
+        ${extra ? html`<button type="button" class=${cls('more-btn', more === item.id && 'on')} aria-expanded=${more === item.id} aria-label="More fields" title="Dates, rates and growth" onClick=${() => setMore(more === item.id ? null : item.id)}>⋯</button>` : null}
       </div>
-      ${more && open === item.id ? html`<div class="prow-more">${more}</div>` : null}
+      ${extra && more === item.id ? html`<div class="prow-more">${extra}</div>` : null}
     </div>`;
   };
 
-  const flowRow = f => {
-    const dir = flowDirection(f);
-    const unit = plan.units.find(u => u.id === f.unitId);
-    const yearly = (Number(f.amount) || 0) * perYear(f.schedule) * (unit ? unit.price : 1);
-    return row('flows', f,
-      html`<span class=${cls('sign', dir === 'income' ? 'pos' : '')}>${dir === 'income' ? '+' : dir === 'expense' ? '−' : '⇄'}</span><${LiveNum} value=${f.amount} label=${`${f.name} amount`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('flows', f.id, 'amount', v ?? 0)} />`,
-      `${describeSchedule(f.schedule)}${yearly && f.schedule?.freq !== 'once' ? ` · ${compact(yearly)}/yr` : ''}${f.pay ? ' · gross pay' : ''}`,
-      html`<label><span class="pm-l">${f.schedule?.freq === 'once' ? 'Date' : 'Starts'}</span><${LiveDate} value=${f.schedule?.start} label="Start date" onCommit=${v => v && edit('flows', f.id, 'schedule.start', v)} /></label>
-        ${f.schedule?.freq !== 'once' ? html`<label><span class="pm-l">Ends</span><${LiveDate} value=${f.schedule?.end} label="End date" onCommit=${v => edit('flows', f.id, 'schedule.end', v)} /></label>
-        <label><span class="pm-l">Grows</span><${LiveNum} value=${f.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('flows', f.id, 'growth', v ?? 0)} /></label>` : null}`);
-  };
+  const flowRow = (f, group, siblings) => row('flows', f, group, siblings, e => {
+    const dir = flowDirection(e);
+    const unit = plan.units.find(u => u.id === e.unitId);
+    const yearly = (Number(e.amount) || 0) * perYear(e.schedule) * (unit ? unit.price : 1);
+    const once = e.schedule?.freq === 'once';
+    return {
+      fields: html`<span class=${cls('sign', dir === 'income' ? 'pos' : '')}>${dir === 'income' ? '+' : dir === 'expense' ? '−' : '⇄'}</span><${LiveNum} value=${e.amount} label=${`${e.name} amount`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('flows', f.id, 'amount', v ?? 0)} />`,
+      meta: `${describeSchedule(e.schedule)}${yearly && !once ? ` · ${compact(yearly)}/yr` : ''}${e.pay ? ' · gross pay' : ''}`,
+      extra: html`<label><span class="pm-l">${once ? 'Date' : 'Starts'}</span><${LiveDate} value=${e.schedule?.start} label="Start date" onCommit=${v => v && edit('flows', f.id, 'schedule.start', v)} /></label>
+        ${!once ? html`<label><span class="pm-l">Ends</span><${LiveDate} value=${e.schedule?.end} label="End date" onCommit=${v => edit('flows', f.id, 'schedule.end', v)} /></label>
+        <label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('flows', f.id, 'growth', v ?? 0)} /></label>` : null}`
+    };
+  });
 
-  let body;
+  let body = [];
   if (tab === 'flows') {
-    body = groups.map(g => {
-      const key = g.id || 'none';
-      const isOpen = q || !collapsed[key];
-      return html`<div key=${key}>
-        <button type="button" class="pgroup" aria-expanded=${!!isOpen} onClick=${() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })}>
-          <span class="chev">${isOpen ? '▾' : '▸'}</span>${g.name}<span class="faint">${g.items.length}</span>
-        </button>
-        ${isOpen ? g.items.map(flowRow) : null}
-      </div>`;
-    });
+    body = [...plan.groups, { id: '', name: 'Ungrouped' }].map(g => {
+      const items = plan.flows.filter(f => (f.group || '') === g.id && shown(f));
+      if (!items.length && !(sortable.dragging && g.id)) return null;
+      const ids = items.map(f => f.id);
+      return html`<div key=${g.id || 'none'}>${groupHead(g.id, g.name, items.length)}${isOpen(g.id) ? items.map(f => flowRow(f, g.id, ids)) : null}</div>`;
+    }).filter(Boolean);
   } else if (tab === 'accounts') {
-    body = plan.accounts.filter(match).map(a => {
-      const unit = plan.units.find(u => u.id === a.unitId);
-      return row('accounts', a,
-        html`<${LiveNum} value=${a.balance} label=${`${a.name} balance`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
-        `${a.growth ? `${a.growth}%/yr` : 'no growth'}${unit ? ` · ${money(a.balance * unit.price)}` : ''}`,
-        html`<label><span class="pm-l">Grows</span><${LiveNum} value=${a.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('accounts', a.id, 'growth', v ?? 0)} /></label>`);
-    });
+    body = ACCOUNT_KINDS.map(k => {
+      const items = plan.accounts.filter(a => a.kind === k.id && shown(a));
+      if (!items.length) return null;
+      const ids = items.map(a => a.id);
+      const total = items.reduce((s, a) => { const e = eff(a); return s + (e.enabled === false ? 0 : (e.balance || 0) * (plan.units.find(u => u.id === e.unitId)?.price || 1)); }, 0);
+      return html`<div key=${k.id}>${groupHead(k.id, k.label, items.length, compact(total))}${isOpen(k.id) ? items.map(a => row('accounts', a, k.id, ids, e => {
+        const unit = plan.units.find(u => u.id === e.unitId);
+        return {
+          fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
+          meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)}` : ''}${a.id === plan.settings.primaryCashId ? ' · primary cash' : ''}`,
+          extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('accounts', a.id, 'growth', v ?? 0)} /></label>`
+        };
+      })) : null}</div>`;
+    }).filter(Boolean);
   } else if (tab === 'debts') {
-    body = plan.debts.filter(match).map(d => row('debts', d,
-      html`<${LiveNum} value=${d.balance} label=${`${d.name} balance`} onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
-      `${d.rate || 0}% · ${d.paymentRule && d.paymentRule !== 'fixed' ? d.paymentRule : `${money(d.payment)}/mo`}${d.payoffDate ? ` · paid off ${formatMonthYear(d.payoffDate)}` : ''}`,
-      html`<label><span class="pm-l">Rate</span><${LiveNum} value=${d.rate} width=${70} suffix="%" label="Interest rate" onCommit=${v => edit('debts', d.id, 'rate', v ?? 0)} /></label>
-        <label><span class="pm-l">Payment</span><${LiveNum} value=${d.payment} width=${84} label="Monthly payment" onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
-        <label><span class="pm-l">Pay off on</span><${LiveDate} value=${d.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
-        ${d.start || d.proceedsTo ? html`<label><span class="pm-l">Starts</span><${LiveDate} value=${d.start} label="Start date" onCommit=${v => edit('debts', d.id, 'start', v)} /></label>` : null}`));
+    const items = plan.debts.filter(shown);
+    const ids = items.map(d => d.id);
+    body = items.map(d => row('debts', d, '', ids, e => ({
+      fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
+      meta: `${e.rate || 0}% · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: 'amortized', interestOnly: 'interest only', minimum: 'minimum payments' }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${Number(e.creditLimit) > 0 ? ` · line ${compact(e.creditLimit)}` : ''}`,
+      extra: html`<label><span class="pm-l">Rate</span><${LiveNum} value=${e.rate} width=${70} suffix="%" label="Interest rate" onCommit=${v => edit('debts', d.id, 'rate', v ?? 0)} /></label>
+        <label><span class="pm-l">Payment</span><${LiveNum} value=${e.payment} width=${84} label="Monthly payment" onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
+        <label><span class="pm-l">Pay off on</span><${LiveDate} value=${e.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
+        ${e.start || e.proceedsTo ? html`<label><span class="pm-l">Starts</span><${LiveDate} value=${e.start} label="Start date" onCommit=${v => edit('debts', d.id, 'start', v)} /></label>` : null}`
+    })));
+  } else if (tab === 'events') {
+    const items = plan.events.filter(shown);
+    const ids = items.map(x => x.id);
+    body = items.map(ev => row('events', ev, '', ids, e => {
+      const scheduled = e.type === 'liquidate' && e.schedule;
+      return {
+        fields: scheduled ? html`<span class="small muted">${describeSchedule(e.schedule)}</span>` : html`<${LiveDate} value=${e.date} label=${`${e.name} date`} onCommit=${v => v && edit('events', ev.id, 'date', v)} />`,
+        meta: `${EVENT_KIND[e.type] || e.type}${e.assetId ? ` · ${name(e.assetId)}` : ''}${e.debtId ? ` · ${name(e.debtId)}` : ''}`,
+        extra: e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" onCommit=${v => edit('events', ev.id, 'price', v)} /></label>
+          ${e.type === 'sell' ? html`<label><span class="pm-l">Costs</span><${LiveNum} value=${e.costPct} width=${64} suffix="%" label="Selling costs" onCommit=${v => edit('events', ev.id, 'costPct', v ?? 0)} /></label>` : null}` : null,
+        wide: !scheduled
+      };
+    }));
   } else {
-    body = plan.events.filter(match).map(e => row('events', e,
-      e.type === 'liquidate' && e.schedule ? html`<span class="small muted">${describeSchedule(e.schedule)}</span>` : html`<${LiveDate} value=${e.date} label=${`${e.name} date`} onCommit=${v => v && edit('events', e.id, 'date', v)} />`,
-      `${{ sell: 'Sale', buy: 'Purchase', payoff: 'Payoff', liquidate: 'Share sale' }[e.type] || e.type}${e.assetId ? ` · ${name(e.assetId)}` : ''}${e.debtId ? ` · ${name(e.debtId)}` : ''}`,
-      e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" onCommit=${v => edit('events', e.id, 'price', v)} /></label>
-        ${e.type === 'sell' ? html`<label><span class="pm-l">Costs</span><${LiveNum} value=${e.costPct} width=${64} suffix="%" label="Selling costs" onCommit=${v => edit('events', e.id, 'costPct', v ?? 0)} /></label>` : null}` : null,
-      !(e.type === 'liquidate' && e.schedule)));
+    const items = plan.units.filter(shown);
+    const ids = items.map(u => u.id);
+    body = items.map(u => row('units', u, '', ids, e => {
+      const asm = plan.assumptions.find(a => a.id === e.assumptionId);
+      return {
+        fields: html`<${LiveNum} value=${e.price} label=${`${e.name} price today`} suffix="/sh" onCommit=${v => edit('units', u.id, 'price', v ?? 0)} />`,
+        meta: asm ? `${asm.name}: ${asm.cases.map(c => c.name).join(' · ')}` : `single price path${e.growth ? ` · +${e.growth}%/yr` : ''}`,
+        extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth after the last target" onCommit=${v => edit('units', u.id, 'growth', v ?? 0)} /></label>`
+      };
+    }));
+    body.push(html`<div key="outlooks">
+      <div class="pgroup static">Outlooks<button type="button" class="linkish" onClick=${() => setOutlooks(true)}>${plan.assumptions.length ? 'Edit…' : 'Add…'}</button></div>
+      ${plan.assumptions.length ? plan.assumptions.map(a => html`<div class="prow" key=${a.id}><div class="prow-lead"></div><div class="prow-main"><div class="prow-name static">${a.name}</div><div class="prow-meta">${a.cases.map(c => `${c.name}${c.id === (a.defaultCase || a.cases[0]?.id) ? ' ✓' : ''}`).join(' · ')}</div></div></div>`)
+        : html`<div class="empty small">Things you don't control (stock price, returns, inflation), each with a few cases to check your plan against.</div>`}
+    </div>`);
   }
 
-  return html`<aside class="edit-panel" aria-label="Edit plan">
+  const add = () => {
+    const item = blankItem(tab, plan);
+    store.update(p => { addItem(p, w?.id, tab, item); });
+    onOpen({ coll: tab, id: item.id });
+  };
+  const n = w ? new Set(w.changes.map(c => c.id)).size : 0;
+  const empty = !body.length || (tab === 'units' && body.length === 1 && !plan.units.length);
+
+  return html`<aside class=${cls('edit-panel', w && 'wi')} style=${w ? `--wi:${w.color}` : ''} aria-label=${w ? `Editing the what-if ${w.name}` : 'Your plan'}>
     <div class="ep-head">
       <div class="ep-grip" aria-hidden="true"></div>
-      <h3>Edit plan</h3>
-      <a class="small" href="#/plan">Full list</a>
-      <button type="button" class="btn sm icon ghost" aria-label="Close the edit panel" onClick=${onClose}>×</button>
+      ${w ? html`<div class="ep-title"><h3><span class="dot" style=${`background:${w.color}`}></span>Editing “${w.name}”</h3><div class="small">Edits here apply only when this what-if is on</div></div>
+          <button type="button" class="btn sm primary" onClick=${onDone}>Done</button>`
+        : html`<div class="ep-title"><h3>Your plan</h3><div class="small muted">Edits here change the plan itself</div></div>`}
+      <button type="button" class="btn sm icon ghost ep-close" aria-label="Hide the list" title="Hide the list" onClick=${onClose}>×</button>
     </div>
-    <${Impact} base=${base} scenarioId=${scenarioId} onRebase=${() => setBase(store.plan)} />
-    <div class="ep-tools">
-      <div class="seg sm" role="tablist">${TABS.map(([k, l]) => html`<button role="tab" aria-selected=${tab === k} class=${tab === k ? 'on' : ''} onClick=${() => setTab(k)}>${l}</button>`)}</div>
-      <input type="search" placeholder="Filter…" value=${q} onInput=${e => setQ(e.target.value)} aria-label="Filter the plan" />
-    </div>
-    <div class="ep-list">${body}${!body.length ? html`<div class="empty small">Nothing here${q ? ' matches' : ' yet'}.</div>` : null}</div>
-    ${sheet ? html`<${ItemSheet} coll=${sheet.coll} id=${sheet.id} onClose=${() => setSheet(null)} />` : null}
+    ${open ? html`<${ItemEditor} key=${`${open.id}:${w?.id || ''}`} coll=${open.coll} id=${open.id} whatIfId=${w?.id} onClose=${() => onOpen(null)} onOpen=${onOpen} />` : html`
+      <div class="ep-tools">
+        <div class="seg sm" role="tablist">${TABS.map(([k, l]) => html`<button role="tab" aria-selected=${tab === k} class=${tab === k ? 'on' : ''} onClick=${() => { setTab(k); setMore(null); }}>${l}${w && count(k) ? html`<span class="tab-n">${count(k)}</span>` : null}</button>`)}</div>
+        <div class="ep-row">
+          <input type="search" placeholder="Filter…" value=${q} onInput=${e => setQ(e.target.value)} aria-label="Filter the list" />
+          <button type="button" class="btn sm" onClick=${add}>+ ${TABS.find(t => t[0] === tab)[2]}</button>
+        </div>
+        <div class="ep-row small">
+          ${tab !== 'units' ? html`<label class="check"><input type="checkbox" checked=${hideOff} onChange=${e => setHideOff(e.target.checked)} /> Hide switched-off</label>` : null}
+          ${w ? html`<label class="check"><input type="checkbox" checked=${onlyChanged} onChange=${e => setOnlyChanged(e.target.checked)} /> Only what this what-if changes (${n})</label>` : null}
+        </div>
+      </div>
+      <div class="ep-list" data-sort-scroll>${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
+    ${outlooks ? html`<${OutlookSheet} onClose=${() => setOutlooks(false)} />` : null}
   </aside>`;
 }

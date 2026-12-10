@@ -1,4 +1,4 @@
-// Hash routing: #/overview, #/compare, #/scenarios, #/decisions, #/plan/flows, #/settings
+// Hash routing: #/ (the plan), #/checkin, #/settings
 import { useEffect, useState } from 'preact/hooks';
 
 export function navigate(route) {
@@ -7,7 +7,7 @@ export function navigate(route) {
 }
 
 export function useRoute() {
-  const read = () => (location.hash.replace(/^#\/?/, '') || 'overview').split('/');
+  const read = () => location.hash.replace(/^#\/?/, '').split('/');
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const onHash = () => setRoute(read());

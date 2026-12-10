@@ -3,13 +3,22 @@
 
 import { useEffect, useState } from 'preact/hooks';
 import { normalizePlan, clone } from './engine/model.js';
+import { upgradePlan } from './engine/migrate.js';
 import { demoPlan } from './demo.js';
 
-const KEY = 'paths.plan.v1';
+const KEY = 'paths.plan.v2';
+const OLD_KEY = 'paths.plan.v1'; // plans from before what-ifs; read once, never written
 const UI_KEY = 'paths.ui.v1';
 const MAX_HISTORY = 100;
 
+// Small persisted UI preferences (chart lens, ranges, which what-if is being edited...).
+let ui = (() => {
+  try { return JSON.parse(localStorage.getItem(UI_KEY) || '{}'); } catch { return {}; }
+})();
+const uiListeners = new Set();
+
 const listeners = new Set();
+let upgraded = false;
 let plan = load();
 let past = [];
 let future = [];
@@ -20,7 +29,14 @@ let saveState = { status: 'saved', at: Date.now(), error: null };
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return normalizePlan(JSON.parse(raw));
+    if (raw) return upgradePlan(JSON.parse(raw)).plan;
+    const old = localStorage.getItem(OLD_KEY);
+    if (old) {
+      const up = upgradePlan(JSON.parse(old));
+      upgraded = true;
+      if (up.notes.length) ui = { ...ui, notes: { title: 'Your plan was upgraded to what-ifs', items: up.notes } };
+      return up.plan;
+    }
   } catch (e) {
     console.warn('Could not read saved plan', e);
   }
@@ -106,11 +122,6 @@ export function useStore() {
   return store;
 }
 
-// Small persisted UI preferences (selected scenario, chart lens, ranges...).
-let ui = (() => {
-  try { return JSON.parse(localStorage.getItem(UI_KEY) || '{}'); } catch { return {}; }
-})();
-const uiListeners = new Set();
 export function useUI(key, initial) {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -144,4 +155,10 @@ export function downloadJSON(obj, filename) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// A plan upgraded from the old format is saved under the new key right away (the old copy
+// stays where it was), so what-if ids are stable from the first visit.
+if (upgraded) {
+  try { localStorage.setItem(KEY, JSON.stringify(plan)); localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch { /* ignore */ }
 }

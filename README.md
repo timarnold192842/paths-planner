@@ -1,42 +1,44 @@
 # Paths
 
-Compare your financial futures. Paths models your accounts, debts, and cash flows day by day for
-up to 60 years, then answers A/B questions like:
+Ask "what happens if I…?" about your money. Paths models your accounts, debts, and cash flows day
+by day for up to 60 years, then shows what a change would do:
 
-* *Should we sell the rental, or keep it?* — near-term cash cushion vs long-term wealth.
-* *Should I pay this loan off early?* — can I sustain it without dipping below my cash floor, and does it matter in 30 years?
-* *Should I sell company stock as it vests?* — and does the answer hold in a bear market?
+* *What if we sell the rental?* — near-term cash cushion vs long-term wealth.
+* *What if I pay this loan off early?* — can I sustain it without dipping below my cash floor, and does it matter in 30 years?
+* *What if I sell company stock as it vests?* — and does the answer hold in a bear market?
 
 Live: https://timarnold192842.github.io/paths-planner/ (opens with a fictional demo household)
 
 ## How it works
 
+Everything is on one screen: the answer on the left, the list you edit on the right.
+
 * **Plan** — every account, debt, cash flow, and event lives here exactly once.
-* **Decisions** — things you control, each with alternatives. Plan items can belong to an
-  alternative ("the rent only exists if we keep the condo"); alternatives can also change values.
-* **Assumptions** — things you don't control (stock price Bear/Mid/Bull, appreciation, inflation).
-* **Scenarios** — a saved set of choices. They never copy the plan, so plan edits apply everywhere.
-* **Compare** — verdict, difference chart, cash-floor check, scorecard, "what's different", and a
-  stress test across an assumption's cases.
+* **What-ifs** — named lists of changes on top of the plan: a different amount or date, something
+  switched on or off, something added. They never copy the plan, so plan edits apply everywhere.
+  Switch them on one at a time or together.
+* **The what-if table** — every what-if always shows what it would do against your plan as it is:
+  the difference at the end of the chart, the lowest cash on the way there, and the same
+  difference under the other cases of an **outlook** (stock price Bear/Mid/Bull, returns, inflation).
+* **The list** — the only place anything is edited. Amounts, dates and on/off are edited in the
+  row, the full form opens in the same panel, and the chart follows as you type. Press *Edit* on a
+  what-if and the same list edits that what-if instead of the plan; *Make it the plan* adopts it.
 
 Borrowing is first-class: a home-equity line, a 0% intro card, a balance transfer or a loan is one
 debt with terms (fees, rate changes, payment rules, payoff date, credit limit) instead of a string
 of hand-built transactions; credit lines can act as a safety net when cash runs low.
 
 Every result explains itself: the change in net worth is broken down into income, spending,
-taxes, interest, fees, and growth — per year, and as the difference between two scenarios.
-An **Edit plan** panel docks beside the Overview and Compare charts (a bottom drawer on phones): amounts, on/off switches and dates are edited in place, the chart re-runs as you type, and a strip shows the effect since you opened it with a one-click revert. The sidebar collapses to icons.
-
-Quick what-ifs let you try a change without saving anything, and check-ins keep the plan current
-while tracking actual vs. expected.
+taxes, interest, fees, and growth — per year, and as the difference a what-if makes.
+Check-ins keep the plan current while tracking actual vs. expected.
 
 Also: funding waterfalls ("pay college from the 529 first, then cash"), account tax treatments
 (401k, Roth, HSA, 529, brokerage, company stock, property) with back-of-the-envelope taxes and an
 after-tax net-worth lens, paychecks with payroll taxes, withholding and deductions (Social
 Security stops at the wage base, a 401(k) at its limit) trued up against the federal brackets
 each April, dated amount changes, flows that stop when an asset is sold, and an importer for the
-old Forecast app. The Plan lists can be reordered by dragging (mouse, touch or ↑/↓ on the grip),
-cash flows can be dragged between groups, and groups fold. The Overview chart can show any
+old Forecast app. The list can be reordered by dragging (mouse, touch or ↑/↓ on the grip),
+cash flows can be dragged between groups, and groups fold. The chart can show any
 account, loan, account-type total or plan total (“+ Add line…”); every line can be hidden or
 moved to a right-hand axis (“R”), and its range can be nudged by
 ±1 week, month or year.

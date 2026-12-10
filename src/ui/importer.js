@@ -1,31 +1,30 @@
 // One import path for files picked in Settings and for ?load=<path> links on a local server.
 import { store, setUIValues } from '../store.js';
-import { normalizePlan, SCHEMA } from '../engine/model.js';
+import { upgradePlan, isLegacyPaths } from '../engine/migrate.js';
+import { SCHEMA } from '../engine/model.js';
 import { importLegacy, isLegacyForecast } from '../engine/legacy.js';
 import { todayYMD } from '../engine/dates.js';
 import { toast } from './toast.js';
 import { navigate } from './nav.js';
 
-let lastReport = null;
-// The notes from the most recent Forecast import (shown once on the Settings page).
-export const takeImportReport = () => { const r = lastReport; lastReport = null; return r; };
-
-// Replace the current plan with a Paths plan or an old Forecast export. Returns the import notes
-// (or null), or false when nothing was imported.
+// Replace the current plan with a Paths plan (any version) or an old Forecast export. Notes
+// about what was upgraded are kept for the plan page to show. Returns true when imported.
 export function importPlanJSON(json, filename = 'plan.json') {
-  if (json?.schema === SCHEMA) {
+  if (json?.schema === SCHEMA || (isLegacyPaths(json) && !isLegacyForecast(json))) {
     if (!confirm(`Replace the current plan with "${json.name || filename}"? You can undo this.`)) return false;
-    store.replace(normalizePlan(json));
-    toast('Plan restored.', 'ok');
-    return null;
+    const { plan, notes } = upgradePlan(json);
+    store.replace(plan);
+    setUIValues({ notes: notes.length ? { title: 'This plan was upgraded to what-ifs', items: notes } : null, editing: null, openItem: null });
+    toast(notes.length ? 'Plan restored and upgraded to what-ifs.' : 'Plan restored.', 'ok');
+    return true;
   }
   if (isLegacyForecast(json)) {
     const { plan, report, ui } = importLegacy(json, { name: 'My plan', asOf: todayYMD() });
     if (!confirm(`Import "${filename}" from the old Forecast app? This replaces the current plan (you can undo).`)) return false;
     store.replace(plan);
-    if (ui) setUIValues(ui);
+    setUIValues({ ...(ui || {}), notes: report.length ? { title: 'Import notes', items: report } : null, editing: null, openItem: null });
     toast(`Imported ${plan.accounts.length} accounts, ${plan.debts.length} debts and ${plan.flows.length} cash flows.`, 'ok', 6000);
-    return report;
+    return true;
   }
   toast("This file isn't a Paths plan or a Forecast export.", 'err');
   return false;
@@ -41,9 +40,9 @@ export async function loadFromQuery() {
   try {
     const res = await fetch(src, { cache: 'no-store' });
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-    const report = importPlanJSON(await res.json(), src.split('/').pop());
+    const done = importPlanJSON(await res.json(), src.split('/').pop());
     clean();
-    if (report) { lastReport = report; navigate('settings'); }
+    if (done) navigate('');
   } catch (e) {
     clean();
     toast(`Couldn't load ${src}: ${e.message}`, 'err', 8000);

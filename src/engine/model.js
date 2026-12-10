@@ -1,10 +1,10 @@
-// Plan schema, defaults, and small helpers. A plan is one JSON document:
-// everything (accounts, debts, flows, events, decisions, assumptions, scenarios,
-// comparisons) lives here exactly once and is referenced by id.
+// Plan schema, defaults, and small helpers. A plan is one JSON document: accounts, debts, cash
+// flows, events and price models live here exactly once and are referenced by id. A what-if is
+// a named list of changes to those items; outlooks ("assumptions") are things you don't control.
 
 import { todayYMD } from './dates.js';
 
-export const SCHEMA = 'paths/1';
+export const SCHEMA = 'paths/2';
 
 export const ACCOUNT_KINDS = [
   { id: 'cash', label: 'Cash / checking', liquid: true, withdrawable: true },
@@ -22,7 +22,7 @@ export const kindInfo = kind => ACCOUNT_KINDS.find(k => k.id === kind) || ACCOUN
 
 export const COLLECTIONS = ['accounts', 'debts', 'flows', 'events', 'units'];
 
-export const SCENARIO_COLORS = ['#2563eb', '#ea580c', '#16a34a', '#9333ea', '#db2777', '#0891b2', '#ca8a04', '#475569'];
+export const WHATIF_COLORS = ['#9333ea', '#0891b2', '#db2777', '#ca8a04', '#0d9488', '#ea580c', '#be123c', '#475569'];
 
 let idCounter = 0;
 export function newId(prefix = 'id') {
@@ -64,21 +64,20 @@ export function emptyPlan(name = 'My plan') {
     debts: [],
     flows: [],
     events: [],
-    decisions: [],
     assumptions: [],
-    scenarios: [{ id: 'baseline', name: 'Baseline', color: SCENARIO_COLORS[0], choices: {}, cases: {}, patches: [], notes: 'Default choice for every decision.' }],
-    comparisons: [],
+    whatIfs: [],
     updatedAt: new Date().toISOString()
   };
 }
 
-// Fill in anything missing so older or hand-edited documents still load.
+// Fill in anything missing so hand-edited documents still load. Documents from before what-ifs
+// (decisions / scenarios) go through upgradePlan() in migrate.js first.
 export function normalizePlan(raw) {
   const p = { ...emptyPlan(raw?.name || 'My plan'), ...(raw || {}) };
   p.schema = SCHEMA;
   p.settings = { ...defaultSettings(), ...(raw?.settings || {}) };
   p.settings.tax = { ...defaultSettings().tax, ...(raw?.settings?.tax || {}) };
-  for (const k of ['groups', 'units', 'accounts', 'debts', 'flows', 'events', 'decisions', 'assumptions', 'scenarios', 'comparisons']) {
+  for (const k of ['groups', 'units', 'accounts', 'debts', 'flows', 'events', 'assumptions', 'whatIfs']) {
     if (!Array.isArray(p[k])) p[k] = [];
   }
   p.accounts = p.accounts.map(a => ({ kind: 'cash', balance: 0, growth: 0, tags: [], ...a }));
@@ -86,10 +85,8 @@ export function normalizePlan(raw) {
   p.flows = p.flows.map(f => ({ enabled: true, growth: 0, steps: [], from: [], to: null, ...f, from: Array.isArray(f.from) ? f.from : (f.from ? [f.from] : []) }));
   p.events = p.events.map(e => ({ enabled: true, ...e }));
   p.units = p.units.map(u => ({ growth: 0, paths: {}, ...u }));
-  p.decisions = p.decisions.map(d => ({ alternatives: [], ...d, alternatives: (d.alternatives || []).map(a => ({ patches: [], ...a })) }));
   p.assumptions = p.assumptions.map(a => ({ cases: [], ...a, cases: (a.cases || []).map(c => ({ patches: [], ...c })) }));
-  if (!p.scenarios.length) p.scenarios = emptyPlan().scenarios;
-  p.scenarios = p.scenarios.map((s, i) => ({ choices: {}, cases: {}, patches: [], color: SCENARIO_COLORS[i % SCENARIO_COLORS.length], ...s }));
+  p.whatIfs = p.whatIfs.map((w, i) => ({ name: 'What-if', color: WHATIF_COLORS[i % WHATIF_COLORS.length], on: false, changes: [], ...w }));
   if (!p.settings.primaryCashId || !p.accounts.some(a => a.id === p.settings.primaryCashId)) {
     p.settings.primaryCashId = (p.accounts.find(a => a.kind === 'cash') || p.accounts[0] || {}).id || null;
   }
@@ -122,6 +119,16 @@ export function setPath(obj, path, value) {
     o = o[keys[i]];
   }
   o[keys[keys.length - 1]] = value;
+}
+
+export function deletePath(obj, path) {
+  const keys = String(path).split('.');
+  let o = obj;
+  for (let i = 0; i < keys.length - 1; i++) {
+    o = o?.[keys[i]];
+    if (o == null || typeof o !== 'object') return;
+  }
+  delete o[keys[keys.length - 1]];
 }
 
 export const clone = v => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));

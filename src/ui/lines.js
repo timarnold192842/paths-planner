@@ -5,7 +5,7 @@ import { html, cls } from './h.js';
 import { kindInfo } from '../engine/model.js';
 import { deflator, LENSES } from '../engine/metrics.js';
 
-const PALETTE = ['#9333ea', '#db2777', '#0891b2', '#ca8a04', '#0d9488', '#7c3aed', '#be123c', '#475569'];
+const PALETTE = ['#0d9488', '#7c3aed', '#be123c', '#ca8a04', '#0891b2', '#db2777', '#9333ea', '#475569'];
 const TOTALS = [
   ['assets', 'Total assets'],
   ['accessible', 'Accessible money', 'cash + brokerage & stock after tax'],
