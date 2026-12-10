@@ -622,7 +622,7 @@ export function simulate(plan, opts = {}) {
       dst.qty += r.net / price; // shares withheld to cover taxes (sell-to-cover)
       if (BASIS_KINDS.has(dst.def.kind)) dst.basis += r.net;
     } else deposit(f.to, r.net, i, r.net);
-    const taxes = [r.ss ? `SS ${fmt(r.ss)}` : '', `Medicare ${fmt(r.medicare + r.addlMedicare)}`, `withholding ${fmt(r.fed + r.state)}`].filter(Boolean).join(' · ');
+    const taxes = [r.ss ? `SS ${fmt(r.ss)}` : '', `Medicare ${fmt(r.medicare + r.addlMedicare)}`, `withholding ${fmt(r.fed + r.state)}`, r.other ? `local & other ${fmt(r.other)}` : '', f.unitId && r.withheld > 0 ? `${round(r.withheld / price)} shares withheld` : ''].filter(Boolean).join(' · ');
     log(i, 'income', { item: f.id, name: f.name, amount: r.net, to: f.to, tax: r.withheld, gross, note: [`Gross ${fmt(gross)}`, taxOn ? taxes : '', ...parts].filter(Boolean).join(' · ') });
   }
 

@@ -25,7 +25,7 @@ export function rsuFlow(g, account) {
     growth: 0,
     steps: [],
     schedule: { ...g.schedule },
-    pay: { employer: g.employer || '', fica: true, fedPct: g.fedPct ?? 22, statePct: g.statePct ?? 0, ytdGross: g.ytdGross ?? null, deductions: [] }
+    pay: { employer: g.employer || '', fica: true, fedPct: g.fedPct ?? 22, statePct: g.statePct ?? 0, otherTaxes: g.otherTaxes || [], ytdGross: g.ytdGross ?? null, deductions: [] }
   };
 }
 
@@ -70,7 +70,7 @@ export function convertShareFlows(plan) {
   for (const f of found) {
     const base = { id: newId('grnt'), name: f.name, accountId: f.to, amount: f.amount, enabled: f.enabled !== false, schedule: { freq: f.schedule.freq, start: f.schedule.start, ...(f.schedule.end ? { end: f.schedule.end } : {}), ...(f.schedule.dayOfMonth ? { dayOfMonth: f.schedule.dayOfMonth } : {}) } };
     plan.grants.push(f.pay
-      ? { ...base, type: 'rsu', employer: f.pay.employer, fedPct: f.pay.fedPct, statePct: f.pay.statePct, ytdGross: f.pay.ytdGross }
+      ? { ...base, type: 'rsu', employer: f.pay.employer, fedPct: f.pay.fedPct, statePct: f.pay.statePct, otherTaxes: f.pay.otherTaxes, ytdGross: f.pay.ytdGross }
       : { ...base, type: 'iso', strike: null, vested: 0 });
     gone.add(f.id);
   }

@@ -374,6 +374,23 @@ function newPay(plan, d) {
   return pay;
 }
 
+// Local and other withholding lines from a pay stub (school district, city, unemployment…), each a % of taxable pay.
+function OtherTaxesEditor({ items, onChange }) {
+  const list = items || [];
+  const total = list.reduce((s, t) => s + (Number(t.pct) || 0), 0);
+  return html`<div class="wide">
+    <div class="section-label">Local & other withholding${total ? ` · ${Math.round(total * 100) / 100}% in all` : ''}</div>
+    <div class="stack" style="gap:8px">
+      ${list.map((t, i) => html`<div class="row" key=${i}>
+        <div style="flex:2"><${Text} value=${t.name} placeholder="e.g. School district" onInput=${v => onChange(list.map((x, j) => (j === i ? { ...x, name: v } : x)))} /></div>
+        <div style="flex:1"><${Num} value=${t.pct} placeholder="%" onInput=${v => onChange(list.map((x, j) => (j === i ? { ...x, pct: v } : x)))} /></div>
+        <button type="button" class="btn sm icon ghost" aria-label="Remove" onClick=${() => onChange(list.filter((_, j) => j !== i))}>×</button>
+      </div>`)}
+      <div><button type="button" class="btn sm" onClick=${() => onChange([...list, { name: '', pct: null }])}>+ Add local or other withholding</button></div>
+    </div>
+  </div>`;
+}
+
 function PaycheckEditor({ plan, d, set, unit }) {
   const pay = d.pay;
   const setPay = (k, v) => set(`pay.${k}`, v);
@@ -387,6 +404,7 @@ function PaycheckEditor({ plan, d, set, unit }) {
       <${Field} label="Employer" hint=${`Paychecks and stock vests from the same employer share Social Security's ${money(ssWageBase(asOfYear, plan.settings.inflation))} wage base`}><${Text} value=${pay.employer} onInput=${v => setPay('employer', v)} /><//>
       <${Field} label="Federal withholding (% of taxable pay)" hint=${suggestion != null ? html`Estimated tax on this pay alone is ≈${suggestion}%${Number(pay.fedPct) !== suggestion ? html` · <button type="button" class="linkish" onClick=${() => setPay('fedPct', suggestion)}>use ${suggestion}%</button>` : ''}. Bonuses and vests usually withhold 22%.` : 'From your pay stub'}><${Num} value=${pay.fedPct} onInput=${v => setPay('fedPct', v)} /><//>
       <${Field} label="State withholding (%)" hint=${`Your state rate in Settings is ${tax.state ?? 0}%`}><${Num} value=${pay.statePct} onInput=${v => setPay('statePct', v)} /><//>
+      <${OtherTaxesEditor} items=${pay.otherTaxes} onChange=${v => setPay('otherTaxes', v)} />
       <${Field} label=${`Paid so far in ${asOfYear} ($, gross)`} hint="Before the plan's as-of date — so this year's caps and tax estimate start in the right place. Check-ins keep it current."><${Num} value=${pay.ytdGross} onInput=${v => setPay('ytdGross', v)} /><//>
     </div>
     <label class="check"><input type="checkbox" checked=${pay.fica !== false} onChange=${e => setPay('fica', e.target.checked)} /> Withhold Social Security (6.2% up to the wage base) & Medicare (1.45%, +0.9% over $200k)</label>
@@ -573,8 +591,9 @@ function GrantForm({ plan, d, set }) {
       <${Field} label="Cost per share of the vested balance ($)" hint="Empty = today's price (no gain yet)"><${Num} value=${d.basisPerShare} onInput=${v => set('basisPerShare', v)} /><//>
       <${Field} label="Federal withholding (%)" hint="Withheld in shares at each vest; 22% is the usual supplemental rate"><${Num} value=${d.fedPct} onInput=${v => set('fedPct', v)} /><//>
       <${Field} label="State withholding (%)"><${Num} value=${d.statePct} onInput=${v => set('statePct', v)} /><//>
+      <${OtherTaxesEditor} items=${d.otherTaxes} onChange=${v => set('otherTaxes', v)} />
       <${Field} label="Already vested this year ($ gross)" hint="Counts toward this year's wages and the Social Security cap"><${Num} value=${d.ytdGross} onInput=${v => set('ytdGross', v)} /><//>
-      <div class="wide small muted">Each vest is wages: payroll tax and withholding come out in shares (sell-to-cover) and the rest of the shares join the account. Selling them is a share-sale event, taxed on the gain over the vest-day price.</div>`}
+      <div class="wide small muted">Each vest is wages at that day's price: Social Security, Medicare and your withholding percentages are worked out in dollars and paid by withholding shares (sell-to-cover), so fewer shares join the account. Selling them is a share-sale event, taxed on the gain over the vest-day price.</div>`}
     ${holding ? null : html`<div class="wide small warn">Choose a stock account, or this grant is ignored.</div>`}
   </div>`;
 }

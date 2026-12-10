@@ -76,7 +76,7 @@ export const newYtd = () => ({ wages: 0, ded: {} });
 export function paycheck(pay, gross, ytd, opts = {}) {
   const { year = TAX_YEAR, inflation = 0, taxOn = true, isUnit = false, limitIndex = 1, count = 1, key = '' } = opts;
   const g = Math.max(0, Number(gross) || 0);
-  const out = { gross: g, pretax: 0, ficaExempt: 0, ficaWages: g, deductions: [], employerAdds: 0, ss: 0, medicare: 0, addlMedicare: 0, fed: 0, state: 0, net: 0 };
+  const out = { gross: g, pretax: 0, ficaExempt: 0, ficaWages: g, deductions: [], employerAdds: 0, ss: 0, medicare: 0, addlMedicare: 0, fed: 0, state: 0, other: 0, otherItems: [], net: 0 };
   if (!isUnit) {
     for (const d of pay.deductions || []) {
       const want = d.pct != null && d.pct !== '' ? g * (Number(d.pct) || 0) / 100 : (Number(d.amount) || 0) * count;
@@ -105,10 +105,13 @@ export function paycheck(pay, gross, ytd, opts = {}) {
     const taxable = Math.max(0, g - out.pretax);
     out.fed = taxable * (Number(pay.fedPct) || 0) / 100;
     out.state = taxable * (Number(pay.statePct) || 0) / 100;
+    // Local and other withholding from the stub (school district, city, unemployment…): final taxes.
+    out.otherItems = (pay.otherTaxes || []).map(t => ({ name: t.name || 'Other', pct: Number(t.pct) || 0, amount: taxable * (Number(t.pct) || 0) / 100 }));
+    out.other = out.otherItems.reduce((s, t) => s + t.amount, 0);
   }
   ytd.wages += fw; // Social Security / Medicare wages
   const deducted = out.deductions.reduce((s, d) => s + d.amount, 0);
-  out.withheld = out.ss + out.medicare + out.addlMedicare + out.fed + out.state;
+  out.withheld = out.ss + out.medicare + out.addlMedicare + out.fed + out.state + out.other;
   out.net = g - out.withheld - deducted;
   return out;
 }

@@ -423,3 +423,16 @@ test('a fully vested RSU grant is just a balance: shares join the account with t
   assert.equal(plan.accounts[1].balance, 100, 'the plan itself is untouched');
   near(simulate(c.plan).accounts.stock[0], 500 * 10);
 });
+
+test('RSU withholding is worked out in dollars at the vest-day price and paid in shares, including local taxes', () => {
+  const plan = grantPlan([{ id: 'g1', type: 'rsu', name: 'RSU', accountId: 'stock', amount: 100, fedPct: 22, statePct: 3.07, otherTaxes: [{ name: 'SUI', pct: 0.07 }, { name: 'School', pct: 2 }, { name: 'City', pct: 1 }], employer: 'Co', schedule: { freq: 'once', start: '2026-02-01' } }], { settings: taxSettings({ state: 3.07 }) });
+  const run = simulate(compile(plan).plan);
+  const vest = run.ledger.find(l => l.kind === 'income');
+  const gross = 100 * run.units.aur[31]; // price on Feb 1
+  // 22% + 6.2% + 1.45% + 3.07% + 3.07% = 35.79% withheld → 64.21% of the shares are delivered
+  near(vest.tax, gross * 0.3579, 0.01);
+  near(vest.amount, gross * (1 - 0.3579), 0.01);
+  assert.match(vest.note, /shares withheld/);
+  const shares = ymd => valueOn(run, 'stock', ymd) / run.units.aur[Math.round((D(ymd) - D('2026-01-01')) / 86400000)];
+  near(shares('2026-02-02') - shares('2026-01-31'), 100 * (1 - 0.3579), 0.001);
+});
