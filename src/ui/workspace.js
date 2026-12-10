@@ -131,11 +131,20 @@ export function Workspace({ editingId, onEdit, onOpenItem }) {
     return [...out, ...customSeries(run, focus.compiled.plan, lines, lens)];
   }, [run, base.run, lens, infl, lines.join('|'), separate, soloKey, on.map(w => w.name + w.color).join('|')]);
 
+  const [diffView, setDiffView] = useUI('chart:difference', { hidden: [], right: [] });
+  // The measure's difference, plus how much more (or less) cash there is. Cash is nominal, like the cash line above.
   const diffSeries = useMemo(() => {
     if (!comparing || mode !== 'difference') return [];
-    if (separate) return on.map((w, k) => (soloRuns[k]?.run ? { key: `d:${w.id}`, label: `${w.name} − plan`, values: deltaSeries(base.run, soloRuns[k].run, plan, lens).delta, color: w.color, width: 2.25 } : null)).filter(Boolean);
+    const diff = (key, label, other, color, extra) => {
+      const delta = deltaSeries(base.run, other, plan, lens).delta;
+      const cash = new Float64Array(delta.length);
+      for (let i = 0; i < cash.length; i++) cash[i] = other.series.cash[i] - base.run.series.cash[i];
+      return [{ key, label: `${label} − plan`, values: delta, color, width: 2.5, ...extra },
+        { key: `${key}:cash`, label: `Cash · ${label} − plan`, values: cash, color: GREEN, width: 1.5, dash: [4, 3] }];
+    };
+    if (separate) return on.flatMap((w, k) => (soloRuns[k]?.run ? diff(`d:${w.id}`, w.name, soloRuns[k].run, w.color, { width: 2.25 }).map((x, j) => (j ? { ...x, color: w.color, dash: [2, 3] } : x)) : []));
     const color = on.length === 1 ? on[0].color : primary;
-    return [{ key: 'diff', label: `${focusName} − plan`, values: deltaSeries(base.run, run, plan, lens).delta, color, width: 2.5, fill: `${color}22` }];
+    return diff('diff', focusName, run, color, { fill: `${color}22` });
   }, [run, base.run, lens, mode, separate, soloKey, on.map(w => w.name + w.color).join('|')]);
 
   const floor = plan.settings.cashFloor;
@@ -174,8 +183,10 @@ export function Workspace({ editingId, onEdit, onOpenItem }) {
         ${on.length > 1 ? html`<div class="opt"><span class="small muted">What-ifs</span><div class="seg sm">${[[false, 'Together'], [true, 'Each on its own']].map(([k, l]) => html`<button type="button" class=${each === k ? 'on' : ''} onClick=${() => setEach(k)}>${l}</button>`)}</div></div>` : null}
       </div>` : null}
       ${showDiff ? html`
-        <p class="small muted" style="margin:8px 16px 0">How far ahead of (above zero) or behind (below zero) your plan as it is. ${lensInfo.label}.</p>
-        <${Chart} series=${diffSeries} dates=${run.dates} range=${range} height=${320} viewKey="difference" />`
+        <p class="small muted" style="margin:8px 16px 0">How far ahead of (above zero) or behind (below zero) your plan as it is: ${lensInfo.label}, and operating cash. Hide either line with its chip.</p>
+        <${SeriesChips} series=${diffSeries} view=${diffView} onView=${setDiffView} range=${range} removable=${() => false} />
+        <${Chart} series=${diffSeries} dates=${run.dates} range=${range} height=${320} view=${diffView} onView=${setDiffView} />
+        <${SeriesChips} part="hint" series=${diffSeries} view=${diffView} onView=${setDiffView} range=${range} />`
       : html`
         <${SeriesChips} series=${series} view=${chartView} onView=${setChartView} range=${range}
           removable=${k => lines.includes(k)} onRemove=${k => { setLines(lines.filter(x => x !== k)); setChartView({ ...chartView, hidden: (chartView.hidden || []).filter(x => x !== k), right: (chartView.right || []).filter(x => x !== k) }); }} />
