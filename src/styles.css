@@ -335,6 +335,7 @@ body.resizing-panel { cursor: col-resize; user-select: none; }
 .ep-row { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; }
 .ep-row input[type=search] { flex: 1; min-width: 110px; height: 30px; }
 .seg.sm button { padding: 4px 8px; font-size: 12px; }
+.ep-tools .seg.sm button { padding: 4px 6px; white-space: nowrap; }
 .ep-list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 24px; }
 .pgroup { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 14px 5px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface-2); font: inherit; font-size: 11.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); cursor: pointer; text-align: left; }
 .pgroup .faint { margin-left: auto; font-weight: 600; }
@@ -345,6 +346,8 @@ body.resizing-panel { cursor: col-resize; user-select: none; }
 .prow-name { display: block; min-width: 0; max-width: 100%; justify-self: start; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; font-size: 13.5px; color: var(--text); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prow-name:hover { color: var(--primary); text-decoration: underline; }
 .prow-meta { grid-column: 2 / -1; min-width: 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.ep-banner { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--muted); }
+.ep-banner .btn { flex: none; }
 .prow-tags { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .prow-fields { display: flex; align-items: center; gap: 4px; }
 .prow-fields .sign { font-weight: 700; color: var(--muted); width: 10px; text-align: right; }

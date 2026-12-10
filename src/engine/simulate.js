@@ -375,6 +375,23 @@ export function simulate(plan, opts = {}) {
   }
   for (const list of eventsByDay.values()) list.sort((a, b) => (ORDER[a.type] ?? 9) - (ORDER[b.type] ?? 9));
 
+  // ---- stock options (ISO grants) ----
+  // Vested options are worth (price − strike) each. They are exercised and sold on the grant's
+  // exercise date, and on each vest after it; the spread is ordinary income. Until then they count
+  // toward net worth at that value. Options that are underwater are left alone.
+  const options = [];
+  const optionVests = new Map();
+  for (const g of plan.grants || []) {
+    if (g.type !== 'iso') continue;
+    const unitId = acc.get(g.accountId)?.def.unitId;
+    if (!unitId) continue;
+    const exDate = parseYMD(g.exerciseDate || '');
+    const o = { g, unitId, strike: Math.max(0, Number(g.strike) || 0), qty: Math.max(0, Number(g.vested) || 0), exDay: exDate ? Math.max(1, idx(exDate)) : Infinity, series: new Float64Array(N), key: `iso:${g.id}` };
+    options.push(o);
+    for (const d of occurrences(g.schedule, firstDay, end)) push(optionVests, idx(d), { o, amount: Math.max(0, Number(g.amount) || 0) });
+  }
+  const intrinsic = (o, i) => o.qty * Math.max(0, priceOf(o.unitId, i) - o.strike);
+
   // ---- scheduled debt payments & payoffs ----
   const debtByDay = new Map();
   for (const dst of debt.values()) {
@@ -427,6 +444,12 @@ export function simulate(plan, opts = {}) {
       AT += at;
       if (k === 'cash') { C += v; AC += v; } else if (k === 'brokerage' || k === 'equity') AC += at;
     }
+    for (const o of options) {
+      const v = intrinsic(o, i);
+      o.series[i] = v;
+      A += v;
+      AT += v * (1 - ordinary);
+    }
     for (const dst of debt.values()) {
       dst.series[i] = dst.bal;
       L += dst.bal;
@@ -453,6 +476,10 @@ export function simulate(plan, opts = {}) {
       const before = st.qty * priceOf(st.def.unitId, i - 1);
       st.qty *= st.dailyGrowth;
       attr('growth', st.def.kind, GROWTH_LABELS[st.def.kind] || 'Growth', st.qty * priceOf(st.def.unitId, i) - before);
+    }
+    for (const o of options) {
+      const before = o.qty * Math.max(0, priceOf(o.unitId, i - 1) - o.strike);
+      attr('growth', 'options', 'Vested stock options', intrinsic(o, i) - before);
     }
     for (const dst of debt.values()) {
       if (i === dst.startIdx && dst.startIdx > 0) originate(dst, i);
@@ -500,6 +527,14 @@ export function simulate(plan, opts = {}) {
       }
       log(i, 'income', { item: f.id, name: f.name, amount: usd, to: f.to, tax: taxPaid });
     }
+
+    // 2b. options vest; exercise and sell on the exercise date and at later vests
+    for (const { o, amount } of optionVests.get(i) || []) {
+      attr('income', o.key, o.g.name, amount * Math.max(0, priceOf(o.unitId, i) - o.strike));
+      o.qty += amount;
+      if (i > o.exDay) sellOptions(o, o.qty, i, true);
+    }
+    for (const o of options) if (i === o.exDay && o.qty > EPS) sellOptions(o, o.qty, i, true);
 
     // 3. transfers (amount = what leaves the source; tax on the way out is withheld)
     for (const { f, amount, ownerAsset } of byDay.transfer.get(i) || []) {
@@ -642,6 +677,24 @@ export function simulate(plan, opts = {}) {
     log(i, 'borrow', { item: d.id, name: `${d.name} starts`, amount: principal, to: target, note: [note, fee ? `fee ${fmt(fee)}` : ''].filter(Boolean).join(' · ') });
   }
 
+  // Exercise and sell `qty` options: the spread, less ordinary income tax, lands in cash. `ov` holds
+  // what a share-sale event overrides (name, destination, tax rate, timing).
+  function sellOptions(o, qty, i, held, ov = {}) {
+    const g = o.g;
+    const price = priceOf(o.unitId, i);
+    const spread = qty * Math.max(0, price - o.strike);
+    if (spread <= EPS) return;
+    if (held) o.qty -= qty;
+    const r = ov.taxRate != null && ov.taxRate !== '' ? rate(ov.taxRate) : ordinary;
+    const taxDue = spread * r;
+    const taxYr = chargeTax(taxDue, i, ov.taxTiming || g.taxTiming || saleTiming, ov.taxYearShift ?? g.taxYearShift);
+    const taxPaid = taxYr ? 0 : taxDue;
+    const dest = ov.to || g.to;
+    const to = dest && acc.has(dest) ? dest : primaryId;
+    deposit(to, spread - taxPaid, i);
+    log(i, 'liquidate', { item: ov.id || g.id, name: ov.name || `${g.name}: exercise & sell`, amount: spread, to, tax: taxPaid, note: `${round(qty)} options · strike ${fmt(o.strike)} · price ${fmt(price)}${taxYr ? ` · tax ${fmt(taxDue)} ${later(taxYr)}` : ''}` });
+  }
+
   function runEvent(e, i) {
     switch (e.type) {
       case 'buy': {
@@ -696,6 +749,16 @@ export function simulate(plan, opts = {}) {
         break;
       }
       case 'liquidate': {
+        // A sale from one option grant: exercise and sell some of its vested options.
+        const opt = e.grantId ? options.find(x => x.g.id === e.grantId) : null;
+        if (opt) {
+          const per = Math.max(0, priceOf(opt.unitId, i) - opt.strike);
+          if (per <= EPS) return;
+          const want = e.mode === 'usd' ? (Number(e.amount) || 0) / per : e.mode === 'percent' ? opt.qty * (Number(e.amount) || 0) / 100 : Number(e.amount) || 0;
+          const qty = Math.min(want, opt.qty);
+          if (qty > EPS) sellOptions(opt, qty, i, true, e);
+          return;
+        }
         const st = acc.get(e.assetId);
         if (!st || !owned(st, i) || st.qty <= EPS) return;
         const price = priceOf(st.def.unitId, i);
@@ -740,6 +803,7 @@ export function simulate(plan, opts = {}) {
     primaryId,
     series: { netWorth: nw, afterTax, cash, accessible, assets, liabilities, creditAvailable, taxOwed: owedSeries },
     accounts: accountsOut,
+    grants: Object.fromEntries(options.map(o => [o.g.id, o.series])),
     debts: debtsOut,
     ledger,
     totals,

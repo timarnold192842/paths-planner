@@ -1,0 +1,66 @@
+// Equity grants. A grant is a vesting schedule (shares per vest, monthly or quarterly, until an
+// end date) on a company-stock account.
+//  - RSU: each vest adds shares to the account, taxed like a paycheck (withheld in shares). The
+//    simulator sees an RSU grant as a paycheck flow, built here.
+//  - ISO: vested options are worth (price − strike) per share. They are exercised and sold on a
+//    date (and on each vest after it), which pays the spread less tax; simulate.js runs those.
+
+import { newId } from './model.js';
+import { occurrences } from './schedule.js';
+import { parseYMD, addDays } from './dates.js';
+
+export const GRANT_TYPES = [{ id: 'rsu', label: 'RSU (restricted stock units)' }, { id: 'iso', label: 'ISO (stock options)' }];
+export const VEST_FREQUENCIES = [{ id: 'monthly', label: 'Monthly' }, { id: 'quarterly', label: 'Quarterly' }];
+
+// The paycheck-style flow that makes an RSU grant vest.
+export function rsuFlow(g, account) {
+  return {
+    id: `grant:${g.id}`,
+    name: g.name || 'RSU grant',
+    enabled: true,
+    amount: Number(g.amount) || 0,
+    unitId: account.unitId,
+    to: account.id,
+    from: [],
+    growth: 0,
+    steps: [],
+    schedule: { ...g.schedule },
+    pay: { employer: g.employer || '', fica: true, fedPct: g.fedPct ?? 22, statePct: g.statePct ?? 0, ytdGross: g.ytdGross ?? null, deductions: [] }
+  };
+}
+
+// Vests still to come after the as-of date, up to the grant's end date.
+export function remainingVests(g, asOf) {
+  const end = parseYMD(g.schedule?.end || '');
+  if (!end || !g.schedule) return null;
+  const dates = occurrences(g.schedule, addDays(parseYMD(asOf), 1), end);
+  const per = Number(g.amount) || 0;
+  return { count: dates.length, shares: dates.length * per, last: dates.at(-1) || null };
+}
+
+const isShareFlow = (f, plan) => {
+  const to = plan.accounts.find(a => a.id === f.to);
+  return !!(f.unitId && to && to.unitId === f.unitId && !(f.from || []).length && ['monthly', 'quarterly'].includes(f.schedule?.freq));
+};
+
+// Cash flows that add shares to a stock account on a vesting schedule, and so could be grants.
+export function shareFlowCandidates(plan) {
+  return plan.flows.filter(f => isShareFlow(f, plan) && !(f.pay?.deductions || []).length && (f.pay || /\b(iso|options?)\b/i.test(f.name || '')));
+}
+
+// Turn those cash flows into grants (paycheck flows become RSUs, flows named ISO/option become
+// ISOs). Returns what was converted. The grants carry over the schedule and withholding; an ISO's
+// strike and exercise date aren't known and are left for you to fill in.
+export function convertShareFlows(plan) {
+  const found = shareFlowCandidates(plan);
+  const gone = new Set();
+  for (const f of found) {
+    const base = { id: newId('grnt'), name: f.name, accountId: f.to, amount: f.amount, enabled: f.enabled !== false, schedule: { freq: f.schedule.freq, start: f.schedule.start, ...(f.schedule.end ? { end: f.schedule.end } : {}), ...(f.schedule.dayOfMonth ? { dayOfMonth: f.schedule.dayOfMonth } : {}) } };
+    plan.grants.push(f.pay
+      ? { ...base, type: 'rsu', employer: f.pay.employer, fedPct: f.pay.fedPct, statePct: f.pay.statePct, ytdGross: f.pay.ytdGross }
+      : { ...base, type: 'iso', strike: null, vested: 0 });
+    gone.add(f.id);
+  }
+  plan.flows = plan.flows.filter(f => !gone.has(f.id));
+  return found.map(f => f.name);
+}

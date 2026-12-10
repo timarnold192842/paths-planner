@@ -36,7 +36,7 @@ Also: funding waterfalls ("pay college from the 529 first, then cash"), account 
 (401k, Roth, HSA, 529, brokerage, company stock, property) with back-of-the-envelope taxes and an
 after-tax net-worth lens, paychecks with payroll taxes, withholding and deductions (Social
 Security stops at the wage base, a 401(k) at its limit) trued up against the federal brackets
-each April, dated amount changes, flows that stop when an asset is sold, and an importer for the
+each April, equity grants (RSUs vesting in shares, ISOs exercised and sold at a chosen date), taxes on sales charged on the day or with the year's April 15 payment, dated amount changes, flows that stop when an asset is sold, and an importer for the
 old Forecast app. The list can be reordered by dragging (mouse, touch or ↑/↓ on the grip),
 cash flows can be dragged between groups, and groups fold. The chart can show any
 account, loan, account-type total or plan total (“+ Add line…”); every line can be hidden or

@@ -12,10 +12,11 @@ const LABELS = {
   schedule: 'Schedule', 'schedule.start': 'Starts', 'schedule.end': 'Ends', 'schedule.freq': 'How often', 'schedule.dayOfMonth': 'Day of month',
   pay: 'Paycheck settings', 'pay.fedPct': 'Federal withholding', 'pay.statePct': 'State withholding', 'pay.deductions': 'Payroll deductions',
   taxTiming: 'Tax charged', taxYearShift: 'Tax year (years after the sale)', basis: 'Cost basis for this sale', basisPerShare: 'Cost per share', strike: 'Strike / cost per share',
+  accountId: 'Stock account', vested: 'Vested options', exerciseDate: 'Exercise & sell on', employer: 'Employer', fedPct: 'Federal withholding', statePct: 'State withholding', ytdGross: 'Vested this year', grantId: 'Sell from',
   assetId: 'Asset', debtId: 'Debt', securedBy: 'Secured by', proceedsTo: 'Money goes to', kind: 'Type', unitId: 'Held in'
 };
-const MONEY = new Set(['amount', 'balance', 'payment', 'price', 'fixedCost', 'creditLimit', 'costBasis', 'basis', 'basisPerShare', 'strike', 'loanAmount', 'feeFixed', 'pay.ytdGross']);
-const PCT = new Set(['growth', 'rate', 'costPct', 'closingPct', 'feePct', 'minPct', 'taxRate', 'withholdPct', 'pay.fedPct', 'pay.statePct']);
+const MONEY = new Set(['amount', 'balance', 'payment', 'price', 'fixedCost', 'creditLimit', 'costBasis', 'ytdGross', 'basis', 'basisPerShare', 'strike', 'loanAmount', 'feeFixed', 'pay.ytdGross']);
+const PCT = new Set(['growth', 'rate', 'costPct', 'closingPct', 'feePct', 'minPct', 'taxRate', 'withholdPct', 'pay.fedPct', 'pay.statePct', 'fedPct', 'statePct']);
 
 export const fieldLabel = field => LABELS[field] || field.replace(/^.*\./, '').replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
 
@@ -26,6 +27,7 @@ function show(plan, item, field, v) {
     const unit = item?.unitId && (field === 'amount' || field === 'balance') ? plan.units.find(u => u.id === item.unitId) : null;
     if (unit) return `${v.toLocaleString()} ${unit.symbol}`;
     if (PCT.has(field)) return `${v}%`;
+    if (field === 'amount' && (item?.type === 'rsu' || item?.type === 'iso')) return `${v.toLocaleString()} per vest`;
     return MONEY.has(field) ? money(v) : v.toLocaleString();
   }
   if (typeof v === 'string') {

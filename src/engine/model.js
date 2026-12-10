@@ -20,7 +20,7 @@ export const ACCOUNT_KINDS = [
 
 export const kindInfo = kind => ACCOUNT_KINDS.find(k => k.id === kind) || ACCOUNT_KINDS[ACCOUNT_KINDS.length - 1];
 
-export const COLLECTIONS = ['accounts', 'debts', 'flows', 'events', 'units'];
+export const COLLECTIONS = ['accounts', 'debts', 'flows', 'events', 'grants', 'units'];
 
 export const WHATIF_COLORS = ['#9333ea', '#0891b2', '#db2777', '#ca8a04', '#0d9488', '#ea580c', '#be123c', '#475569'];
 
@@ -64,6 +64,7 @@ export function emptyPlan(name = 'My plan') {
     debts: [],
     flows: [],
     events: [],
+    grants: [],
     assumptions: [],
     whatIfs: [],
     updatedAt: new Date().toISOString()
@@ -77,13 +78,14 @@ export function normalizePlan(raw) {
   p.schema = SCHEMA;
   p.settings = { ...defaultSettings(), ...(raw?.settings || {}) };
   p.settings.tax = { ...defaultSettings().tax, ...(raw?.settings?.tax || {}) };
-  for (const k of ['groups', 'units', 'accounts', 'debts', 'flows', 'events', 'assumptions', 'whatIfs']) {
+  for (const k of ['groups', 'units', 'accounts', 'debts', 'flows', 'events', 'grants', 'assumptions', 'whatIfs']) {
     if (!Array.isArray(p[k])) p[k] = [];
   }
   p.accounts = p.accounts.map(a => ({ kind: 'cash', balance: 0, growth: 0, tags: [], ...a }));
   p.debts = p.debts.map(d => ({ balance: 0, rate: 0, payment: 0, paymentDay: 1, payFrom: [], ...d }));
   p.flows = p.flows.map(f => ({ enabled: true, growth: 0, steps: [], from: [], to: null, ...f, from: Array.isArray(f.from) ? f.from : (f.from ? [f.from] : []) }));
   p.events = p.events.map(e => ({ enabled: true, ...e }));
+  p.grants = p.grants.map(g => ({ enabled: true, type: 'rsu', ...g }));
   p.units = p.units.map(u => ({ growth: 0, paths: {}, ...u }));
   p.assumptions = p.assumptions.map(a => ({ cases: [], ...a, cases: (a.cases || []).map(c => ({ patches: [], ...c })) }));
   p.whatIfs = p.whatIfs.map((w, i) => ({ name: 'What-if', color: WHATIF_COLORS[i % WHATIF_COLORS.length], on: false, changes: [], ...w }));

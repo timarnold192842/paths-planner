@@ -348,3 +348,66 @@ test('withdrawals follow the plan-wide timing too', () => {
   near(valueOn(run, 'ira', '2026-03-02'), 90000, 5);
   near(run.ledger.find(l => l.kind === 'tax').amount, 3000);
 });
+
+// ---------- equity grants ----------
+const grantPlan = (grants, extra = {}) => basePlan({
+  settings: taxSettings({ ordinary: 30 }),
+  units: [{ id: 'aur', name: 'AUR', price: 10, paths: { base: [{ date: '2027-01-01', price: 20 }] }, assumptionId: 'px' }],
+  assumptions: [{ id: 'px', name: 'AUR price', defaultCase: 'base', cases: [{ id: 'base', name: 'Base' }] }],
+  accounts: [
+    { id: 'cash', name: 'Cash', kind: 'cash', balance: 0 },
+    { id: 'stock', name: 'AUR', kind: 'equity', unitId: 'aur', balance: 100 }
+  ],
+  grants,
+  ...extra
+});
+
+test('an RSU grant vests shares on its schedule, taxed as wages, until its end date', () => {
+  const plan = grantPlan([{ id: 'g1', type: 'rsu', name: 'RSU', accountId: 'stock', amount: 50, fedPct: 22, statePct: 0, employer: 'Co', schedule: { freq: 'quarterly', start: '2026-02-01', end: '2026-11-01' } }]);
+  const c = compile(plan);
+  assert.equal(c.plan.flows.length, 1);
+  const run = simulate(c.plan);
+  const vests = run.ledger.filter(l => l.kind === 'income').map(l => l.date);
+  assert.deepEqual(vests, ['2026-02-01', '2026-05-01', '2026-08-01', '2026-11-01']);
+  assert.ok(run.taxYears[0].wages > 0, 'vests count as wages for the tax year');
+  const shares = valueOn(run, 'stock', '2026-12-01') / run.units.aur[Math.round((D('2026-12-01') - D('2026-01-01')) / 86400000)];
+  assert.ok(shares > 100 && shares < 300, `shares ${shares}`);
+  // switching the grant off removes it
+  assert.equal(compile({ ...plan, grants: [{ ...plan.grants[0], enabled: false }] }).plan.flows.length, 0);
+});
+
+test('ISO options: vested ones count at price − strike, exercise-and-sell pays the spread less ordinary tax', () => {
+  const plan = grantPlan([{ id: 'o1', type: 'iso', name: 'ISO', accountId: 'stock', strike: 4, vested: 1000, amount: 100, exerciseDate: '2027-01-01', schedule: { freq: 'monthly', start: '2026-02-01', end: '2027-03-01' } }]);
+  const run = simulate(compile(plan).plan);
+  // before any vest: 1,000 × ($10 − $4)
+  near(run.grants.o1[0], 6000);
+  assert.equal(valueOn(run, 'cash', '2026-12-31'), 0, 'nothing is paid before the exercise date');
+  // exercise day: 1,000 + 12 vests × 100 = 2,200 options at ($20 − $4); 30% tax
+  const sales = run.ledger.filter(l => /exercise/.test(l.name));
+  assert.deepEqual(sales.map(l => l.date), ['2027-01-01', '2027-02-01', '2027-03-01']);
+  near(sales[0].amount, 35200, 5);
+  near(valueOn(run, 'cash', '2027-01-01'), 35200 * 0.7, 5);
+  near(run.grants.o1.at(-1), 0);
+  near(run.totals.taxes, sales.reduce((n, l) => n + l.tax, 0));
+});
+
+test('a share sale can draw from one ISO grant: dollars are spread, tax is ordinary', () => {
+  const plan = grantPlan([{ id: 'o1', type: 'iso', name: 'ISO', accountId: 'stock', strike: 4, vested: 1000 }], {
+    events: [{ id: 'pull', type: 'liquidate', grantId: 'o1', mode: 'usd', amount: 8000, schedule: { freq: 'once', start: '2027-01-01' } }]
+  });
+  const run = simulate(compile(plan).plan);
+  // $20 price − $4 strike = $16 per option → 500 options for an $8,000 spread
+  near(valueOn(run, 'cash', '2027-01-01'), 8000 * 0.7, 1);
+  near(run.grants.o1.at(-1), 500 * 16, 1);
+  assert.equal(valueOn(run, 'stock', '2027-01-01'), 100 * 20, 'the shares you already hold are untouched');
+});
+
+test('ISO exercise tax can wait for April, and options below their strike are left alone', () => {
+  const late = grantPlan([{ id: 'o1', type: 'iso', name: 'ISO', accountId: 'stock', strike: 4, vested: 1000, exerciseDate: '2027-01-01', taxTiming: 'taxTime' }]);
+  const run = simulate(compile(late).plan);
+  near(valueOn(run, 'cash', '2027-01-01'), 16000);
+  near(run.ledger.find(l => l.kind === 'tax').amount, 4800);
+  const under = simulate(compile(grantPlan([{ id: 'o2', type: 'iso', name: 'ISO', accountId: 'stock', strike: 30, vested: 1000, exerciseDate: '2027-01-01' }])).plan);
+  assert.equal(under.ledger.filter(l => /exercise/.test(l.name)).length, 0);
+  near(under.grants.o2.at(-1), 0); // price 20 → worth nothing at strike 30
+});

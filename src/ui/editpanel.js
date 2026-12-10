@@ -13,8 +13,9 @@ import { ItemEditor, blankItem, flowDirection } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
 import { describeChange } from './describe.js';
+import { remainingVests, shareFlowCandidates, convertShareFlows } from '../engine/grants.js';
 
-const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
+const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['grants', 'Grants', 'Grant'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
 
 // A number box that keeps its own text while focused and commits shortly after typing stops.
 function LiveNum({ value, onCommit, label, width = 92, suffix }) {
@@ -127,6 +128,19 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
     for (const f of plan.flows) { const e = effectiveItem(f, w); if (e.whileOwned && e.enabled !== false) flows.set(e.whileOwned, (flows.get(e.whileOwned) || 0) + 1); }
     for (const d of plan.debts) { const e = effectiveItem(d, w); if (e.securedBy && e.enabled !== false) loans.set(e.securedBy, (loans.get(e.securedBy) || 0) + 1); }
     return { flows, loans };
+  }, [plan, w]);
+  // Switched-on grants per stock account, and the shares or options still to vest.
+  const grantsBy = useMemo(() => {
+    const m = new Map();
+    for (const g of plan.grants) {
+      const e = effectiveItem(g, w);
+      if (e.enabled === false || !e.accountId) continue;
+      const cur = m.get(e.accountId) || { n: 0, left: 0 };
+      cur.n += 1;
+      cur.left += remainingVests(e, plan.asOf)?.shares || 0;
+      m.set(e.accountId, cur);
+    }
+    return m;
   }, [plan, w]);
   const shown = item => {
     const e = eff(item);
@@ -264,6 +278,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
           tags: [
             a.id === cashId && { text: 'Primary cash', cls: 'blue', title: 'Pays anything not covered elsewhere; the only account that can go negative' },
             e.primaryResidence && { text: 'Home' },
+            grantsBy.get(a.id) && { text: `${plural(grantsBy.get(a.id).n, 'grant')}${grantsBy.get(a.id).left ? ` · ${compact(grantsBy.get(a.id).left)} to vest` : ''}`, cls: 'blue', title: 'Equity grants vesting into this account. Its balance is only what has vested already.' },
             tied.flows.get(a.id) && { text: `${plural(tied.flows.get(a.id), 'cash flow')} stop if sold`, title: 'Cash flows marked “stops when I sell” this asset' },
             tied.loans.get(a.id) && { text: `Secures ${plural(tied.loans.get(a.id), 'loan')}`, title: 'Paid off from the proceeds when this asset is sold' }
           ].filter(Boolean),
@@ -287,6 +302,28 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         <label><span class="pm-l">Pay off on</span><${LiveDate} value=${e.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
         ${e.start || e.proceedsTo ? html`<label><span class="pm-l">Starts</span><${LiveDate} value=${e.start} label="Start date" onCommit=${v => edit('debts', d.id, 'start', v)} /></label>` : null}`
     })));
+  } else if (tab === 'grants') {
+    const items = plan.grants.filter(shown);
+    const ids = items.map(x => x.id);
+    body = items.map(g => row('grants', g, '', ids, e => {
+      const iso = e.type === 'iso';
+      const left = remainingVests(e, plan.asOf);
+      const word = iso ? 'options' : 'shares';
+      return {
+        fields: html`<${LiveNum} value=${e.amount} label=${`${e.name} ${word} per vest`} width=${84} suffix=${`${iso ? 'opt' : 'sh'}/vest`} onCommit=${v => edit('grants', g.id, 'amount', v ?? 0)} />`,
+        meta: `${iso ? 'ISO' : 'RSU'} · ${e.schedule?.freq === 'monthly' ? 'monthly' : 'quarterly'}${left ? ` · ${left.count} more, ${left.shares.toLocaleString()} ${word}, to ${formatMonthYear(toYMD(left.last || parseYMD(plan.asOf)))}` : ''}${iso ? ` · strike ${money(Number(e.strike) || 0, true)}${Number(e.vested) ? ` · ${Number(e.vested).toLocaleString()} vested` : ''}` : ''} · ${name(e.accountId)}`,
+        tags: [
+          iso && (e.exerciseDate ? { text: `Exercise & sell ${formatMonthYear(e.exerciseDate)}`, cls: 'blue', title: 'All vested options are exercised and sold on this date' } : { text: 'Held', title: 'Counted at price − strike, never sold unless a share-sale event draws from it' }),
+          iso && (e.taxTiming || plan.settings.tax?.saleTiming) === 'taxTime' && { text: 'Tax at tax time', title: 'The tax is added to the April 15 payment for its tax year' },
+          !iso && { text: 'Taxed at vest', title: 'Each vest is wages; taxes are withheld in shares' }
+        ].filter(Boolean),
+        extra: html`<label><span class="pm-l">A vest</span><${LiveDate} value=${e.schedule?.start} label="A vest date" onCommit=${v => v && edit('grants', g.id, 'schedule.start', v)} /></label>
+          <label><span class="pm-l">Last vest</span><${LiveDate} value=${e.schedule?.end} label="Last vest date" onCommit=${v => edit('grants', g.id, 'schedule.end', v)} /></label>
+          ${iso ? html`<label><span class="pm-l">Strike</span><${LiveNum} value=${e.strike} width=${70} label="Strike price" onCommit=${v => edit('grants', g.id, 'strike', v ?? 0)} /></label>
+            <label><span class="pm-l">Vested</span><${LiveNum} value=${e.vested} width=${84} label="Vested, not yet exercised" onCommit=${v => edit('grants', g.id, 'vested', v ?? 0)} /></label>
+            <label><span class="pm-l">Exercise &amp; sell</span><${LiveDate} value=${e.exerciseDate} label="Exercise and sell on" onCommit=${v => edit('grants', g.id, 'exerciseDate', v)} /></label>` : null}`,
+      };
+    }));
   } else if (tab === 'events') {
     const items = plan.events.filter(shown);
     const ids = items.map(x => x.id);
@@ -331,6 +368,13 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
   const n = w ? new Set(w.changes.map(c => c.id)).size : 0;
   const foldKeys = tab === 'flows' ? [...plan.groups.map(g => g.id), ''] : tab === 'accounts' ? ACCOUNT_KINDS.map(k => k.id) : [];
   const anyOpen = foldKeys.some(k => !collapsed[`${tab}:${k}`]);
+  // Recurring share flows (old way of entering RSU/ISO vests) can be turned into grants.
+  const candidates = useMemo(() => (w ? [] : shareFlowCandidates(plan)), [plan, w]);
+  const convert = () => {
+    if (!confirm(`Turn ${plural(candidates.length, 'share cash flow')} into grants and remove them from Cash flows? You can undo this. ISO strike prices and exercise dates aren't known, so fill them in afterwards.`)) return;
+    store.update(p => { convertShareFlows(p); });
+    setTab('grants');
+  };
   const empty = !body.length || (tab === 'units' && body.length === 1 && !plan.units.length);
 
   const closeBtn = html`<button type="button" class="btn sm icon ghost ep-close" aria-label="Hide the list" title="Hide the list" onClick=${onClose}>×</button>`;
@@ -355,7 +399,9 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
           ${foldKeys.length ? html`<button type="button" class="linkish fold-all" onClick=${() => setCollapsed({ ...collapsed, ...Object.fromEntries(foldKeys.map(k => [`${tab}:${k}`, anyOpen])) })}>${anyOpen ? 'Collapse all' : 'Expand all'}</button>` : null}
         </div>
       </div>
-      <div class="ep-list" data-sort-scroll ref=${listRef}>${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
+      <div class="ep-list" data-sort-scroll ref=${listRef}>
+        ${candidates.length && (tab === 'flows' || tab === 'grants') ? html`<div class="ep-banner small"><span><b>${plural(candidates.length, 'cash flow')}</b> add shares on a vesting schedule (${candidates.slice(0, 3).map(f => f.name).join(', ')}${candidates.length > 3 ? '…' : ''}). They fit better as grants.</span><button type="button" class="btn sm" onClick=${convert}>Convert to grants</button></div>` : null}
+        ${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
     ${outlooks ? html`<${OutlookSheet} onClose=${() => setOutlooks(false)} />` : null}
   </aside>`;
 }

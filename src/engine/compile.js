@@ -4,6 +4,7 @@
 
 import { clone, setPath, COLLECTIONS } from './model.js';
 import { applyChange } from './whatif.js';
+import { rsuFlow } from './grants.js';
 
 export const activeWhatIfs = plan => (plan.whatIfs || []).filter(w => w.on).map(w => w.id);
 
@@ -66,7 +67,8 @@ export function compile(plan, sel = {}) {
     accounts: plan.accounts.map(clone),
     debts: plan.debts.map(clone),
     flows: plan.flows.map(clone),
-    events: plan.events.map(clone)
+    events: plan.events.map(clone),
+    grants: (plan.grants || []).map(clone)
   };
   for (const a of plan.assumptions || []) {
     const c = a.cases.find(x => x.id === cases[a.id]);
@@ -78,7 +80,7 @@ export function compile(plan, sel = {}) {
   }
 
   // Switch items on/off only now, so what-ifs can change `enabled`.
-  for (const coll of ['accounts', 'debts', 'flows', 'events']) out[coll] = out[coll].filter(x => x.enabled !== false);
+  for (const coll of ['accounts', 'debts', 'flows', 'events', 'grants']) out[coll] = out[coll].filter(x => x.enabled !== false);
 
   // Assets activated by a future buy event are owned from the purchase date. A purchase dated
   // on/before the as-of date already happened: its balances are whatever the plan says today.
@@ -92,6 +94,13 @@ export function compile(plan, sel = {}) {
   // Each unit uses the price path of its outlook's selected case.
   for (const u of out.units) {
     u.caseId = u.assumptionId ? cases[u.assumptionId] : null;
+  }
+  // RSU grants vest like paychecks paid in shares. (ISO grants are run by the simulator itself.)
+  for (const g of out.grants) {
+    if (g.type === 'iso') continue;
+    const holding = out.accounts.find(a => a.id === g.accountId);
+    if (holding?.unitId && g.schedule) out.flows.push(rsuFlow(g, holding));
+    else diagnostics.push({ level: 'warn', code: 'grant-account', message: `"${g.name}" needs a stock account (one held in shares) that is switched on.`, ref: g.id });
   }
   // References to accounts/debts that are switched off here.
   const live = new Set([...out.accounts.map(a => a.id), ...out.debts.map(d => d.id)]);

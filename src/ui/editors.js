@@ -4,7 +4,8 @@ import { store } from '../store.js';
 import { ACCOUNT_KINDS, kindInfo, newId, clone } from '../engine/model.js';
 import { setField, saveItem, addItem, removeItem, effectiveItem, findWhatIf, enabledBy } from '../engine/whatif.js';
 import { FREQUENCIES, describeSchedule, perYear } from '../engine/schedule.js';
-import { todayYMD } from '../engine/dates.js';
+import { todayYMD, toYMD, addYears, formatDate } from '../engine/dates.js';
+import { GRANT_TYPES, VEST_FREQUENCIES, remainingVests } from '../engine/grants.js';
 import { PAYMENT_RULES } from '../engine/simulate.js';
 import { payPreview, suggestedFedPct, ssWageBase, PAYROLL } from '../engine/payroll.js';
 import { parseYMD } from '../engine/dates.js';
@@ -146,7 +147,7 @@ function StepsEditor({ steps = [], onChange }) {
 }
 
 // ---------- item sheet ----------
-const TITLES = { accounts: 'account', debts: 'debt', flows: 'cash flow', events: 'event', units: 'price model' };
+const TITLES = { accounts: 'account', debts: 'debt', flows: 'cash flow', events: 'event', grants: 'grant', units: 'price model' };
 
 export function blankItem(coll, plan, extra = {}) {
   const today = todayYMD();
@@ -156,6 +157,11 @@ export function blankItem(coll, plan, extra = {}) {
     case 'debts': return { id: newId('debt'), name: 'New debt', balance: 0, rate: 5, payment: 0, paymentDay: 1, payFrom: [], ...extra };
     case 'flows': return { id: newId('flow'), name: 'New expense', amount: 100, growth: 0, schedule: { freq: 'monthly', start: today }, from: [], to: null, steps: [], ...extra };
     case 'events': return { id: newId('evt'), type: 'sell', name: 'Sell an asset', assetId: plan.accounts.find(a => a.kind === 'property' || a.kind === 'other')?.id, date: today, costPct: 6, ...extra };
+    case 'grants': return {
+      id: newId('grnt'), type: 'rsu', name: 'New RSU grant', accountId: plan.accounts.find(a => a.unitId)?.id, amount: 100,
+      schedule: { freq: 'quarterly', start: today, end: toYMD(addYears(parseYMD(today), 4)) },
+      employer: plan.flows.find(f => f.pay)?.pay.employer || '', fedPct: 22, statePct: plan.settings.tax.state ?? 0, ...extra
+    };
     case 'units': return { id: newId('unit'), name: 'New stock', symbol: 'TICK', price: 10, growth: 0, paths: {}, ...extra };
     default: return { id: newId('x'), ...extra };
   }
@@ -211,6 +217,7 @@ export function ItemEditor({ coll, id, whatIfId, onClose, onOpen }) {
       ${coll === 'debts' ? html`<${DebtForm} plan=${plan} d=${d} set=${set} />` : null}
       ${coll === 'flows' ? html`<${FlowForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
       ${coll === 'events' ? html`<${EventForm} plan=${plan} d=${d} set=${set} />` : null}
+      ${coll === 'grants' ? html`<${GrantForm} plan=${plan} d=${d} set=${set} />` : null}
       ${coll === 'units' ? html`<${UnitForm} plan=${plan} d=${d} set=${set} setD=${setD} />` : null}
     </div>
     <div class="ie-foot">
@@ -227,7 +234,7 @@ function AccountForm({ plan, d, set }) {
     <${Field} label="Name" wide><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
     <${Field} label="Type" hint="Drives taxes and what counts as liquid"><${Select} value=${d.kind} onChange=${v => set('kind', v)} options=${ACCOUNT_KINDS.map(k => ({ value: k.id, label: k.label }))} /><//>
     <${Field} label="Held in"><${Select} value=${d.unitId} empty="US dollars" onChange=${v => set('unitId', v)} options=${plan.units.map(u => ({ value: u.id, label: `${u.name} shares` }))} /><//>
-    <${Field} label=${unit ? `Balance (${unit.symbol} shares)` : 'Balance today ($)'} hint=${unit ? `≈ ${money((d.balance || 0) * unit.price)} at today's price` : null}><${Num} value=${d.balance} onInput=${v => set('balance', v)} /><//>
+    <${Field} label=${unit ? `Balance (${unit.symbol} shares)` : 'Balance today ($)'} hint=${unit ? `≈ ${money((d.balance || 0) * unit.price)} at today's price. Vested shares only; unvested RSUs and options are grants` : null}><${Num} value=${d.balance} onInput=${v => set('balance', v)} /><//>
     <${Field} label="Growth (%/yr)" hint=${unit ? 'Growth in share count (e.g. dividends reinvested). Price comes from the price model.' : 'Interest, returns or appreciation'}><${Num} value=${d.growth} onInput=${v => set('growth', v)} /><//>
     ${d.kind !== 'cash' && d.kind !== 'traditional' && d.kind !== 'other' ? html`<${Field} label="Cost basis ($)" hint=${d.unitId ? 'Total paid for the shares you hold (vest-day value for RSUs). Gains above this are taxed.' : 'What you paid / contributed, plus improvements. Gains above this are taxed.'}><${Num} value=${d.costBasis} placeholder="Defaults to today's value" onInput=${v => set('costBasis', v)} /><//>` : null}
     ${d.kind === 'property' ? html`<${Field} label=" "><label class="check"><input type="checkbox" checked=${!!d.primaryResidence} onChange=${e => set('primaryResidence', e.target.checked)} /> Primary residence (gain exclusion)</label><//>` : null}
@@ -502,6 +509,7 @@ function TaxTimingFields({ plan, d, set, ymd, repeats }) {
 
 function EventForm({ plan, d, set }) {
   const held = plan.accounts.find(a => a.id === d.assetId);
+  const isoGrants = plan.grants.filter(g => g.type === 'iso');
   return html`<div class="form-grid">
     <${Field} label="Type"><${Select} value=${d.type} onChange=${v => set('type', v)} options=${EVENT_TYPES} /><//>
     <${Field} label="Name"><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
@@ -528,14 +536,45 @@ function EventForm({ plan, d, set }) {
       <${Field} label="Date"><${DateIn} value=${d.date} onInput=${v => set('date', v)} /><//>
       <${Field} label="Paid from" wide><${Waterfall} plan=${plan} value=${d.from} onChange=${v => set('from', v)} /><//>` : null}
     ${d.type === 'liquidate' ? html`
-      <${Field} label="Holding"><${Select} value=${d.assetId} empty="Choose…" onChange=${v => set('assetId', v)} options=${accountOptions(plan, a => a.kind === 'equity' || a.kind === 'brokerage')} /><//>
+      ${isoGrants.length ? html`<${Field} label="Sell from" hint="Options are exercised and sold: you get the spread, taxed as ordinary income"><${Select} value=${d.grantId} empty="Shares I hold (one pool)" onChange=${v => set('grantId', v)} options=${isoGrants.map(g => ({ value: g.id, label: `${g.name} (ISO options)` }))} /><//>` : null}
+      ${d.grantId ? null : html`<${Field} label="Holding"><${Select} value=${d.assetId} empty="Choose…" onChange=${v => set('assetId', v)} options=${accountOptions(plan, a => a.kind === 'equity' || a.kind === 'brokerage')} /><//>`}
       <${Field} label="Sell"><${Select} value=${d.mode || 'shares'} onChange=${v => set('mode', v)} options=${[{ value: 'shares', label: 'A number of shares' }, { value: 'usd', label: 'A dollar amount' }, { value: 'percent', label: 'A % of what I hold' }]} /><//>
       <${Field} label=${d.mode === 'usd' ? 'Amount ($, before tax)' : d.mode === 'percent' ? 'Percent of holding' : 'Shares'}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
       <${Field} label="Tax rate on gains (%)" hint="Empty = long-term capital-gains rate"><${Num} value=${d.taxRate} onInput=${v => set('taxRate', v)} /><//>
-      ${held?.unitId ? html`<${Field} label="Cost per share ($)" hint="Empty = the holding's average cost. Use it for particular lots (vest price, ISO strike)."><${Num} value=${d.basisPerShare} onInput=${v => set('basisPerShare', v)} /><//>` : null}
+      ${held?.unitId && !d.grantId ? html`<${Field} label="Cost per share ($)" hint="Empty = the holding's average cost. Use it for particular lots (vest price, ISO strike)."><${Num} value=${d.basisPerShare} onInput=${v => set('basisPerShare', v)} /><//>` : null}
       <${TaxTimingFields} plan=${plan} d=${d} set=${set} ymd=${d.schedule?.start || d.date} repeats=${!!d.schedule && d.schedule.freq !== 'once'} />
       <${Field} label="Proceeds go to"><${Select} value=${d.to} empty="Primary cash" onChange=${v => set('to', v)} options=${accountOptions(plan)} /><//>
       <div class="wide"><div class="section-label">When</div><${ScheduleEditor} value=${d.schedule || { freq: 'once', start: d.date || todayYMD() }} onChange=${v => set('schedule', v)} /></div>` : null}
+  </div>`;
+}
+
+function GrantForm({ plan, d, set }) {
+  const iso = d.type === 'iso';
+  const holding = plan.accounts.find(a => a.id === d.accountId);
+  const left = remainingVests(d, plan.asOf);
+  const word = iso ? 'options' : 'shares';
+  return html`<div class="form-grid">
+    <${Field} label="Type"><${Select} value=${d.type} onChange=${v => set('type', v || 'rsu')} options=${GRANT_TYPES.map(t => ({ value: t.id, label: t.label }))} /><//>
+    <${Field} label="Name"><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
+    <${Field} label="Stock account" wide hint="Vested shares are held here, and its balance is what has vested already. Create it as an account held in shares first."><${Select} value=${d.accountId} empty="Choose…" onChange=${v => set('accountId', v)} options=${accountOptions(plan, a => !!a.unitId)} /><//>
+    <${Field} label=${`${iso ? 'Options' : 'Shares'} per vest`} hint=${left ? `${left.count} more ${left.count === 1 ? 'vest' : 'vests'} · ${left.shares.toLocaleString()} ${word} through ${formatDate(left.last)}` : 'Add a last vest date to see what is still to vest'}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
+    <${Field} label="Vests"><${Select} value=${d.schedule?.freq || 'quarterly'} onChange=${v => set('schedule.freq', v || 'quarterly')} options=${VEST_FREQUENCIES.map(f => ({ value: f.id, label: f.label }))} /><//>
+    <${Field} label="A vest date" hint="Any vest, past or next; the rest follow on the same day each month or quarter"><${DateIn} value=${d.schedule?.start} onInput=${v => set('schedule.start', v)} /><//>
+    <${Field} label="Last vest"><${DateIn} value=${d.schedule?.end} onInput=${v => set('schedule.end', v)} /><//>
+    ${iso ? html`
+      <${Field} label="Strike price ($ per share)"><${Num} value=${d.strike} onInput=${v => set('strike', v)} /><//>
+      <${Field} label="Vested, not yet exercised" hint=${`${word[0].toUpperCase()}${word.slice(1)} you can already exercise today`}><${Num} value=${d.vested} onInput=${v => set('vested', v)} /><//>
+      <${Field} label="Exercise and sell on" hint="All vested options are exercised and sold that day, and each later vest the day it vests. Empty = hold them: they count at price − strike but are never sold. Or sell some with a share-sale event."><${DateIn} value=${d.exerciseDate} onInput=${v => set('exerciseDate', v || undefined)} /><//>
+      <${Field} label="Proceeds go to"><${Select} value=${d.to} empty="Primary cash" onChange=${v => set('to', v)} options=${accountOptions(plan)} /><//>
+      <${TaxTimingFields} plan=${plan} d=${d} set=${set} ymd=${d.exerciseDate} repeats=${true} />
+      <div class="wide small muted">Taxed as ordinary income on the spread (price − strike) when exercised and sold. Not modeled: AMT, holding for a qualifying sale, and options that expire.</div>`
+    : html`
+      <${Field} label="Employer" hint="Shares the Social Security wage cap with your paychecks from this employer"><${Text} value=${d.employer} onInput=${v => set('employer', v)} /><//>
+      <${Field} label="Federal withholding (%)" hint="Withheld in shares at each vest; 22% is the usual supplemental rate"><${Num} value=${d.fedPct} onInput=${v => set('fedPct', v)} /><//>
+      <${Field} label="State withholding (%)"><${Num} value=${d.statePct} onInput=${v => set('statePct', v)} /><//>
+      <${Field} label="Already vested this year ($ gross)" hint="Counts toward this year's wages and the Social Security cap"><${Num} value=${d.ytdGross} onInput=${v => set('ytdGross', v)} /><//>
+      <div class="wide small muted">Each vest is wages: payroll tax and withholding come out in shares (sell-to-cover) and the rest of the shares join the account. Selling them is a share-sale event, taxed on the gain over the vest-day price.</div>`}
+    ${holding ? null : html`<div class="wide small warn">Choose a stock account, or this grant is ignored.</div>`}
   </div>`;
 }
 
