@@ -54,6 +54,7 @@ export function Settings() {
         <${Field} label="State income tax (%)" hint="Added to both rates"><${Num} value=${s.tax.state} onInput=${v => set('settings.tax.state', v ?? 0)} /><//>
         <${Field} label="Your birth date" hint="Early-withdrawal penalties before 59½ (65 for HSA)"><${DateIn} value=${s.tax.birthDate} onInput=${v => set('settings.tax.birthDate', v || '')} /><//>
         <${Field} label="Home-sale gain exclusion ($)" hint="$250k single, $500k married"><${Num} value=${s.tax.residenceExclusion} onInput=${v => set('settings.tax.residenceExclusion', v ?? 0)} /><//>
+        <${Field} label="Tax on sales & withdrawals" hint="When it is charged. “With the year’s taxes” adds it to that year's April 15 payment; each sale can override this"><${Select} value=${s.tax.saleTiming || 'event'} onChange=${v => set('settings.tax.saleTiming', v || 'event')} options=${[{ value: 'event', label: 'On the day it happens' }, { value: 'taxTime', label: 'With the year’s taxes (April 15)' }]} /><//>
         <${Field} label="Selling costs for after-tax value (%)" hint="Used to value property 'as if sold'"><${Num} value=${s.tax.propertySellingCostPct} onInput=${v => set('settings.tax.propertySellingCostPct', v ?? 0)} /><//>
       </div>
       <div class="card-pad" style="padding-top:0">
@@ -65,6 +66,7 @@ export function Settings() {
             <li><b>Property sales</b>: capital-gains tax on price − selling costs − cost basis (− exclusion for your primary home).</li>
             <li><b>Paychecks</b> (income marked “This is a paycheck”): gross pay minus Social Security (6.2% until the year's wages from that employer reach the wage base — $184,500 in 2026), Medicare (1.45%, plus 0.9% over $200k), your federal and state withholding %, and payroll deductions (401(k), HSA, insurance…; capped ones stop at their annual limit). These reset every January, so take-home pay steps up late in the year.</li>
             <li><b>April true-up</b>: each year's wages are taxed with the federal brackets and standard deduction for your filing status, plus your state rate, and compared with what was withheld. The difference is a refund into, or a payment out of, primary cash on April 15.</li>
+            <li><b>Timing of tax on sales and withdrawals</b>: charged on the day (default), or added to the April 15 payment for that tax year (the sale year, or a later one you pick on the sale). Until it is paid it counts against net worth. The amount is the same flat-rate estimate either way; it is not stacked on top of your wages' brackets.</li>
             <li><b>Stock vests</b> marked as paychecks have their taxes withheld in shares (sell-to-cover); vested shares get the vest-day price as cost basis. Other income can be marked as taxed at your ordinary rate (e.g. rent).</li>
             <li>Dollar thresholds are 2026 figures, indexed with inflation in later years.</li>
             <li><b>After-tax net worth</b> = what you'd keep if everything were sold that day. Not modeled: credits, itemized deductions, RMDs, depreciation recapture, AMT, NIIT.</li>

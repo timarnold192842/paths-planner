@@ -151,13 +151,16 @@ export function simulate(plan, opts = {}) {
   const asOfYear = start.getUTCFullYear();
   const ytdCounters = new Map();
   const taxYears = new Map();
+  // Tax on sales and withdrawals is either paid on the day, or added to that tax year's April 15 bill.
+  const saleTiming = tax.saleTiming === 'taxTime' ? 'taxTime' : 'event';
+  let taxOwed = 0; // deferred tax that has been incurred but not yet paid
   const ytdFor = (f, year) => {
     const k = `${(f.pay.employer || '').trim().toLowerCase()}|${year}`;
     if (!ytdCounters.has(k)) ytdCounters.set(k, newYtd());
     return ytdCounters.get(k);
   };
   const taxYear = year => {
-    if (!taxYears.has(year)) taxYears.set(year, { year, wages: 0, ficaWages: 0, pretax: 0, fica: 0, fedWithheld: 0, stateWithheld: 0, addlMedWithheld: 0, includesEarlier: false, settledOn: null });
+    if (!taxYears.has(year)) taxYears.set(year, { year, wages: 0, ficaWages: 0, pretax: 0, fica: 0, fedWithheld: 0, stateWithheld: 0, addlMedWithheld: 0, deferred: 0, includesEarlier: false, settledOn: null });
     return taxYears.get(year);
   };
   const addPay = (year, r) => {
@@ -184,7 +187,7 @@ export function simulate(plan, opts = {}) {
     const addlMedicare = taxOn ? PAYROLL.addlMedicareRate * Math.max(0, t.ficaWages - PAYROLL.addlMedicareThreshold[filing]) : 0;
     const state = taxable * rate(tax.state);
     const withheld = t.fedWithheld + t.stateWithheld + t.addlMedWithheld;
-    return { ...t, taxable, federal: fed.tax, marginal: fed.marginal, addlMedicare, state, withheld, due: fed.tax + addlMedicare + state - withheld, partial: partialYear(t) };
+    return { ...t, taxable, deferred: t.deferred, federal: fed.tax, marginal: fed.marginal, addlMedicare, state, withheld, due: fed.tax + addlMedicare + state - withheld, partial: partialYear(t) };
   }
   const settleDays = new Map();
   for (let y = asOfYear; ; y++) {
@@ -192,6 +195,20 @@ export function simulate(plan, opts = {}) {
     if (d > end) break;
     if (d > start) settleDays.set(idx(d), y);
   }
+
+  // Charge tax on a sale or withdrawal: now, or (timing 'taxTime') on April 15 after the tax year,
+  // which is the year of the event plus `shift`. Returns that tax year when the tax was deferred.
+  function chargeTax(x, i, timing = saleTiming, shift = 0) {
+    if (!(x > EPS)) return null;
+    if (timing !== 'taxTime') { addTax(x); return null; }
+    const year = dates[i].getUTCFullYear() + Math.max(0, Math.floor(Number(shift)) || 0);
+    taxYear(year).deferred += x;
+    taxOwed += x;
+    totals.taxes += x;
+    attr('taxes', 'taxes', 'Taxes & penalties', -x);
+    return year;
+  }
+  const later = year => `with your ${year} taxes (April 15, ${year + 1})`;
 
   // ---- money primitives ----
   function deposit(id, usd, i, basisUsd = usd) {
@@ -260,6 +277,13 @@ export function simulate(plan, opts = {}) {
       if (!st || !owned(st, i) || valueOf(st, i) <= EPS) continue;
       const t = withdrawalTaxRate(st, i, ctx);
       if (t >= 1) continue;
+      if (t > 0 && saleTiming === 'taxTime') {
+        const gross = takeGross(st, need, i, false);
+        chargeTax(gross * t, i, 'taxTime');
+        need -= gross;
+        used.push({ id, gross, tax: 0 });
+        continue;
+      }
       const gross = takeGross(st, need / (1 - t), i, false);
       const got = gross * (1 - t);
       addTax(gross - got);
@@ -375,6 +399,7 @@ export function simulate(plan, opts = {}) {
   const assets = new Float64Array(N);
   const liabilities = new Float64Array(N);
   const creditAvailable = new Float64Array(N);
+  const owedSeries = new Float64Array(N);
 
   const propSellPct = (Number(tax.propertySellingCostPct) || 0) / 100;
   function record(i) {
@@ -409,8 +434,9 @@ export function simulate(plan, opts = {}) {
     }
     assets[i] = A;
     liabilities[i] = L;
-    nw[i] = A - L;
-    afterTax[i] = AT - L;
+    owedSeries[i] = taxOwed;
+    nw[i] = A - L - taxOwed;
+    afterTax[i] = AT - L - taxOwed;
     cash[i] = C;
     accessible[i] = AC;
     creditAvailable[i] = CR;
@@ -466,7 +492,8 @@ export function simulate(plan, opts = {}) {
       if (dst) {
         if (f.unitId && dst.def.unitId === f.unitId) {
           dst.qty += usd / price;
-          if (BASIS_KINDS.has(dst.def.kind)) dst.basis += usd; // vest-date price is the cost basis
+          // The vest-date price is the cost basis, unless an exercise (strike) price is given.
+          if (BASIS_KINDS.has(dst.def.kind)) dst.basis += f.strike != null && f.strike !== '' ? Math.max(0, Number(f.strike) || 0) * usd / price : usd;
         } else deposit(f.to, usd, i, usd);
       } else if (dDebt) {
         dDebt.bal = Math.max(0, dDebt.bal - usd);
@@ -489,6 +516,7 @@ export function simulate(plan, opts = {}) {
       }
       let moved = 0;
       let taxPaid = 0;
+      let taxLater = 0;
       const sources = f.from || [];
       for (const id of sources) {
         if (gross - moved <= EPS) break;
@@ -500,9 +528,10 @@ export function simulate(plan, opts = {}) {
         const t = withdrawalTaxRate(st, i, { qualified: f.qualified });
         const g = takeGross(st, gross - moved, i, false);
         moved += g;
-        taxPaid += g * t;
+        if (saleTiming === 'taxTime') taxLater += g * t; else taxPaid += g * t;
       }
       addTax(taxPaid);
+      chargeTax(taxLater, i, 'taxTime');
       if (moved - taxPaid > EPS) deposit(f.to, moved - taxPaid, i);
       log(i, 'transfer', { item: f.id, name: f.name, amount: moved, from: sources, to: f.to, tax: taxPaid, note: moved + EPS < gross ? 'Source ran out' : undefined });
     }
@@ -564,19 +593,27 @@ export function simulate(plan, opts = {}) {
 
   function settleTaxYear(year, i) {
     const t = taxYears.get(year);
-    if (!t || t.wages <= 0 || partialYear(t)) return;
+    if (!t) return;
+    const wagesDone = t.wages > 0 && !partialYear(t);
+    if (!wagesDone && !(t.deferred > EPS)) return;
     const r = trueUp(t);
     t.settledOn = toYMD(dates[i]);
-    const note = `Est. tax ${fmt(r.federal + r.state + r.addlMedicare)} vs withheld ${fmt(r.withheld)}`;
-    if (r.due > EPS) {
-      payFrom([], r.due, i);
-      addTax(r.due);
-      log(i, 'tax', { name: `${year} income tax due`, amount: r.due, note });
-    } else if (r.due < -EPS) {
-      deposit(primaryId, -r.due, i, 0);
-      totals.taxes += r.due;
-      attr('taxes', 'taxes', 'Taxes & penalties', -r.due);
-      log(i, 'refund', { name: `${year} tax refund`, amount: -r.due, to: primaryId, note });
+    // The tax on sales and withdrawals was already counted when it was incurred (and has been
+    // reducing net worth since); only the wage part is new today.
+    const wageDue = wagesDone ? r.due : 0;
+    const total = wageDue + t.deferred;
+    taxOwed = Math.max(0, taxOwed - t.deferred);
+    if (Math.abs(wageDue) > EPS) {
+      totals.taxes += wageDue;
+      attr('taxes', 'taxes', 'Taxes & penalties', -wageDue);
+    }
+    const note = [wagesDone ? `Est. tax ${fmt(r.federal + r.state + r.addlMedicare)} vs withheld ${fmt(r.withheld)}` : '', t.deferred > EPS ? `plus ${fmt(t.deferred)} on sales & withdrawals` : ''].filter(Boolean).join(' · ');
+    if (total > EPS) {
+      payFrom([], total, i);
+      log(i, 'tax', { name: `${year} income tax due`, amount: total, note });
+    } else if (total < -EPS) {
+      deposit(primaryId, -total, i, 0);
+      log(i, 'refund', { name: `${year} tax refund`, amount: -total, to: primaryId, note });
     }
   }
 
@@ -644,16 +681,18 @@ export function simulate(plan, opts = {}) {
           dst.bal = 0;
         }
         const exclusion = e.useExclusion || st.def.primaryResidence ? Number(tax.residenceExclusion) || 0 : 0;
-        const gain = v - costs - st.basis - exclusion;
-        const taxPaid = Math.max(0, gain) * ltcg;
-        addTax(taxPaid);
+        const basis = e.basis != null && e.basis !== '' ? Number(e.basis) || 0 : st.basis;
+        const gain = v - costs - basis - exclusion;
+        const taxDue = Math.max(0, gain) * ltcg;
+        const taxYr = chargeTax(taxDue, i, e.taxTiming || saleTiming, e.taxYearShift);
+        const taxPaid = taxYr ? 0 : taxDue;
         const net = proceeds - debtPaid - taxPaid;
         st.qty = 0;
         st.basis = 0;
         st.soldAt = i;
         if (net >= 0) deposit(e.to || primaryId, net, i, 0);
         else payFrom([], -net, i);
-        log(i, 'sell', { item: e.id, name: e.name || `Sell ${st.def.name}`, amount: v, to: e.to || primaryId, tax: taxPaid, note: `Costs ${fmt(costs)} · debt ${fmt(debtPaid)} · net ${fmt(net)}` });
+        log(i, 'sell', { item: e.id, name: e.name || `Sell ${st.def.name}`, amount: v, to: e.to || primaryId, tax: taxPaid, note: `Costs ${fmt(costs)} · debt ${fmt(debtPaid)} · net ${fmt(net)}${taxYr ? ` · tax ${fmt(taxDue)} ${later(taxYr)}` : ''}` });
         break;
       }
       case 'liquidate': {
@@ -666,14 +705,17 @@ export function simulate(plan, opts = {}) {
         units = Math.min(units, st.qty);
         if (units <= EPS) return;
         const gross = units * price;
-        const basisSold = st.basis * units / st.qty;
+        // A cost per share on the sale overrides the account's average cost basis for the tax.
+        const heldBasis = st.basis * units / st.qty;
+        const basisSold = e.basisPerShare != null && e.basisPerShare !== '' ? Math.max(0, Number(e.basisPerShare) || 0) * units : heldBasis;
         const r = e.taxRate != null && e.taxRate !== '' ? rate(e.taxRate) : ltcg;
-        const taxPaid = Math.max(0, gross - basisSold) * r;
-        st.basis -= basisSold;
+        const taxDue = Math.max(0, gross - basisSold) * r;
+        st.basis -= heldBasis;
         st.qty -= units;
-        addTax(taxPaid);
+        const taxYr = chargeTax(taxDue, i, e.taxTiming || saleTiming, e.taxYearShift);
+        const taxPaid = taxYr ? 0 : taxDue;
         deposit(e.to || primaryId, gross - taxPaid, i);
-        log(i, 'liquidate', { item: e.id, name: e.name || `Sell ${st.def.name}`, amount: gross, from: [st.def.id], to: e.to || primaryId, tax: taxPaid, note: `${round(units)} units @ ${fmt(price)}` });
+        log(i, 'liquidate', { item: e.id, name: e.name || `Sell ${st.def.name}`, amount: gross, from: [st.def.id], to: e.to || primaryId, tax: taxPaid, note: `${round(units)} units @ ${fmt(price)}${taxYr ? ` · tax ${fmt(taxDue)} ${later(taxYr)}` : ''}` });
         break;
       }
       case 'payoff': {
@@ -696,13 +738,13 @@ export function simulate(plan, opts = {}) {
     dates,
     N,
     primaryId,
-    series: { netWorth: nw, afterTax, cash, accessible, assets, liabilities, creditAvailable },
+    series: { netWorth: nw, afterTax, cash, accessible, assets, liabilities, creditAvailable, taxOwed: owedSeries },
     accounts: accountsOut,
     debts: debtsOut,
     ledger,
     totals,
     attribution: { years: Y, buckets: [...buckets.values()] },
-    taxYears: [...taxYears.values()].filter(t => t.wages > 0).sort((a, b) => a.year - b.year).map(trueUp),
+    taxYears: [...taxYears.values()].filter(t => t.wages > 0 || t.deferred > 0).sort((a, b) => a.year - b.year).map(trueUp),
     units: Object.fromEntries([...prices].map(([id, arr]) => [id, arr]))
   };
 }

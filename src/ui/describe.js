@@ -11,9 +11,10 @@ const LABELS = {
   whileOwned: 'Stops when I sell', steps: 'Amount changes', rateSteps: 'Rate changes', paymentRule: 'How payments work', mode: 'Sell by',
   schedule: 'Schedule', 'schedule.start': 'Starts', 'schedule.end': 'Ends', 'schedule.freq': 'How often', 'schedule.dayOfMonth': 'Day of month',
   pay: 'Paycheck settings', 'pay.fedPct': 'Federal withholding', 'pay.statePct': 'State withholding', 'pay.deductions': 'Payroll deductions',
+  taxTiming: 'Tax charged', taxYearShift: 'Tax year (years after the sale)', basis: 'Cost basis for this sale', basisPerShare: 'Cost per share', strike: 'Strike / cost per share',
   assetId: 'Asset', debtId: 'Debt', securedBy: 'Secured by', proceedsTo: 'Money goes to', kind: 'Type', unitId: 'Held in'
 };
-const MONEY = new Set(['amount', 'balance', 'payment', 'price', 'fixedCost', 'creditLimit', 'costBasis', 'loanAmount', 'feeFixed', 'pay.ytdGross']);
+const MONEY = new Set(['amount', 'balance', 'payment', 'price', 'fixedCost', 'creditLimit', 'costBasis', 'basis', 'basisPerShare', 'strike', 'loanAmount', 'feeFixed', 'pay.ytdGross']);
 const PCT = new Set(['growth', 'rate', 'costPct', 'closingPct', 'feePct', 'minPct', 'taxRate', 'withholdPct', 'pay.fedPct', 'pay.statePct']);
 
 export const fieldLabel = field => LABELS[field] || field.replace(/^.*\./, '').replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
@@ -28,6 +29,7 @@ function show(plan, item, field, v) {
     return MONEY.has(field) ? money(v) : v.toLocaleString();
   }
   if (typeof v === 'string') {
+    if (field === 'taxTiming') return v === 'taxTime' ? 'with the year’s taxes' : 'on the day';
     if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return formatDate(v);
     return findItem(plan, v)?.item.name || plan.groups.find(g => g.id === v)?.name || v;
   }

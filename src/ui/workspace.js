@@ -253,17 +253,18 @@ function TaxYears({ plan, run }) {
   return html`<div>
     <div class="scroll-x" style="max-height:460px;overflow-y:auto">
       <table class="tbl">
-        <thead><tr><th>Tax year</th><th>Wages</th><th>Pre-tax deductions</th><th>Est. federal</th><th>Est. state</th><th>Social Security & Medicare</th><th>Withheld</th><th>Refund / owed</th><th>Bracket</th></tr></thead>
+        <thead><tr><th>Tax year</th><th>Wages</th><th>Pre-tax deductions</th><th>Est. federal</th><th>Est. state</th>${rows.some(t => t.deferred > 0) ? html`<th title="Tax on sales and withdrawals that is paid with this year's taxes">On sales & withdrawals</th>` : null}<th>Social Security & Medicare</th><th>Withheld</th><th>Refund / owed</th><th>Bracket</th></tr></thead>
         <tbody>${rows.map(t => html`<tr>
           <td>${t.year}${t.includesEarlier ? html`<span class="faint" title="Includes pay before the as-of date (“paid so far”)">*</span>` : ''}</td>
           <td>${compact(t.wages)}</td>
           <td>${compact(t.pretax)}</td>
           <td>${compact(t.federal + t.addlMedicare)}</td>
           <td>${compact(t.state)}</td>
+          ${rows.some(r => r.deferred > 0) ? html`<td>${t.deferred > 0 ? compact(t.deferred) : '–'}</td>` : null}
           <td>${compact(t.fica)}</td>
           <td>${compact(t.withheld)}</td>
-          <td>${t.partial ? html`<span class="faint" title=${t.year > parseYMD(plan.asOf).getUTCFullYear() ? 'The plan ends before this year does' : 'Enter “Paid so far” on your paychecks to estimate this year'}>partial year</span>`
-            : html`<span class=${t.due > 0 ? 'neg' : 'pos'}>${t.due > 0 ? `owe ${compact(t.due)}` : `refund ${compact(-t.due)}`}</span><span class="faint small"> · ${t.settledOn ? formatMonthYear(t.settledOn) : 'after horizon'}</span>`}</td>
+          <td>${t.partial && !(t.deferred > 0) ? html`<span class="faint" title=${t.year > parseYMD(plan.asOf).getUTCFullYear() ? 'The plan ends before this year does' : 'Enter “Paid so far” on your paychecks to estimate this year'}>partial year</span>`
+            : (() => { const net = (t.partial ? 0 : t.due) + t.deferred; return html`<span class=${net > 0 ? 'neg' : 'pos'}>${net > 0 ? `owe ${compact(net)}` : `refund ${compact(-net)}`}</span>${t.partial && t.wages > 0 ? html`<span class="faint small" title="Wages for this year are only partly in the plan, so only the tax on sales and withdrawals is counted"> · sales only</span>` : null}<span class="faint small"> · ${t.settledOn ? formatMonthYear(t.settledOn) : 'after horizon'}</span>`; })()}</td>
           <td>${Math.round(t.marginal * 100)}%</td>
         </tr>`)}</tbody>
       </table>

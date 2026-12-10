@@ -262,3 +262,89 @@ test('crossovers report sign changes; effects are measured against the plan and 
   assert.equal(st.rows.length, 2);
   assert.ok(st.rows[1].cells[0].delta < st.rows[0].cells[0].delta, 'early payoff wins by less when cash earns 15%');
 });
+
+// ---------- tax timing for sales ----------
+const taxSettings = tax => ({ cashFloor: 10000, inflation: 0, tax: { enabled: true, ordinary: 20, ltcg: 10, state: 0, birthDate: '1980-01-01', residenceExclusion: 0, propertySellingCostPct: 0, ...tax } });
+const houseSale = (extra = {}, ev = {}) => basePlan({
+  accounts: [
+    { id: 'cash', name: 'Cash', kind: 'cash', balance: 10000 },
+    { id: 'house', name: 'House', kind: 'property', balance: 400000, costBasis: 300000 }
+  ],
+  events: [{ id: 'sale', type: 'sell', assetId: 'house', date: '2026-06-01', costPct: 6, ...ev }],
+  ...extra
+});
+
+test('tax on a sale can wait for April 15 of the next year, joining that year’s tax payment', () => {
+  const plan = houseSale({}, { taxTiming: 'taxTime' });
+  const run = simulate(compile(plan).plan);
+  // gain 400k − 24k costs − 300k basis = 76k → tax 7.6k, not taken on the day
+  near(valueOn(run, 'cash', '2026-06-01') - valueOn(run, 'cash', '2026-05-31'), 376000);
+  // ...but it is owed, so net worth already reflects it
+  near(seriesOn(run, 'taxOwed', '2026-06-01'), 7600);
+  near(seriesOn(run, 'netWorth', '2026-06-01') - seriesOn(run, 'netWorth', '2026-05-31'), -24000 - 7600);
+  near(valueOn(run, 'cash', '2027-04-14') - valueOn(run, 'cash', '2027-04-15'), 7600);
+  near(seriesOn(run, 'taxOwed', '2027-04-15'), 0);
+  near(seriesOn(run, 'netWorth', '2027-04-15') - seriesOn(run, 'netWorth', '2027-04-14'), 0);
+  near(run.totals.taxes, 7600);
+  const bill = run.ledger.find(l => l.kind === 'tax');
+  assert.equal(bill.date, '2027-04-15');
+  assert.equal(bill.name, '2026 income tax due');
+  near(bill.amount, 7600);
+  assert.equal(run.taxYears.length, 1);
+  near(run.taxYears[0].deferred, 7600);
+});
+
+test('a later tax year pushes the payment out; the plan-wide setting applies unless an event overrides it', () => {
+  const shifted = simulate(compile(houseSale({}, { taxTiming: 'taxTime', taxYearShift: 1 })).plan);
+  assert.equal(shifted.ledger.find(l => l.kind === 'tax').date, '2028-04-15');
+  assert.equal(shifted.taxYears[0].year, 2027);
+
+  const bySetting = houseSale({ settings: taxSettings({ saleTiming: 'taxTime' }) });
+  const a = simulate(compile(bySetting).plan);
+  assert.equal(a.ledger.find(l => l.kind === 'tax').date, '2027-04-15');
+  const b = simulate(compile(houseSale({ settings: taxSettings({ saleTiming: 'taxTime' }) }, { taxTiming: 'event' })).plan);
+  assert.equal(b.ledger.find(l => l.kind === 'tax'), undefined);
+  near(valueOn(b, 'cash', '2026-06-01') - valueOn(b, 'cash', '2026-05-31'), 376000 - 7600);
+});
+
+test('tax still owed when the plan ends stays counted against net worth', () => {
+  const plan = houseSale({ horizonYears: 1 }, { date: '2026-12-01', taxTiming: 'taxTime' });
+  const run = simulate(compile(plan).plan);
+  assert.equal(run.ledger.find(l => l.kind === 'tax'), undefined);
+  near(run.series.taxOwed.at(-1), 7600);
+});
+
+test('a sale’s own basis replaces the account’s; ISO strike price sets the basis of shares added', () => {
+  const plan = houseSale({}, { basis: 350000 });
+  near(simulate(compile(plan).plan).totals.taxes, 2600);
+
+  const iso = basePlan({
+    units: [{ id: 'aur', name: 'AUR', price: 10 }],
+    accounts: [{ id: 'cash', name: 'Cash', kind: 'cash', balance: 0 }, { id: 'stock', name: 'AUR', kind: 'equity', unitId: 'aur', balance: 0 }],
+    flows: [{ id: 'iso', name: 'ISO', amount: 100, unitId: 'aur', strike: 2, schedule: { freq: 'once', start: '2026-02-01' }, to: 'stock' }],
+    events: [{ id: 'out', type: 'liquidate', assetId: 'stock', mode: 'percent', amount: 100, schedule: { freq: 'once', start: '2026-03-01' } }]
+  });
+  // 100 shares at $10, basis 100 × $2 → gain 800 → tax 80
+  const run = simulate(compile(iso).plan);
+  near(run.totals.taxes, 80);
+  const perShare = simulate(compile({ ...iso, events: [{ ...iso.events[0], basisPerShare: 5 }] }).plan);
+  near(perShare.totals.taxes, 50);
+  const deferred = simulate(compile({ ...iso, events: [{ ...iso.events[0], taxTiming: 'taxTime' }] }).plan);
+  near(valueOn(deferred, 'cash', '2026-03-01'), 1000);
+  near(deferred.ledger.find(l => l.kind === 'tax').amount, 80);
+});
+
+test('withdrawals follow the plan-wide timing too', () => {
+  const plan = basePlan({
+    settings: taxSettings({ saleTiming: 'taxTime' }),
+    accounts: [
+      { id: 'cash', name: 'Cash', kind: 'cash', balance: 0 },
+      { id: 'ira', name: 'IRA', kind: 'traditional', balance: 100000 }
+    ],
+    flows: [{ id: 'bill', name: 'Bill', amount: 10000, from: ['ira'], schedule: { freq: 'once', start: '2026-03-01' } }]
+  });
+  const run = simulate(compile(plan).plan);
+  // 20% ordinary + 10% early-withdrawal penalty on the full 10,000, paid in April 2027 rather than grossed up now
+  near(valueOn(run, 'ira', '2026-03-02'), 90000, 5);
+  near(run.ledger.find(l => l.kind === 'tax').amount, 3000);
+});

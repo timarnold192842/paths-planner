@@ -229,7 +229,7 @@ function AccountForm({ plan, d, set }) {
     <${Field} label="Held in"><${Select} value=${d.unitId} empty="US dollars" onChange=${v => set('unitId', v)} options=${plan.units.map(u => ({ value: u.id, label: `${u.name} shares` }))} /><//>
     <${Field} label=${unit ? `Balance (${unit.symbol} shares)` : 'Balance today ($)'} hint=${unit ? `≈ ${money((d.balance || 0) * unit.price)} at today's price` : null}><${Num} value=${d.balance} onInput=${v => set('balance', v)} /><//>
     <${Field} label="Growth (%/yr)" hint=${unit ? 'Growth in share count (e.g. dividends reinvested). Price comes from the price model.' : 'Interest, returns or appreciation'}><${Num} value=${d.growth} onInput=${v => set('growth', v)} /><//>
-    ${d.kind !== 'cash' && d.kind !== 'traditional' && d.kind !== 'other' ? html`<${Field} label="Cost basis ($)" hint="What you paid / contributed. Gains above this are taxed."><${Num} value=${d.costBasis} placeholder="Defaults to today's value" onInput=${v => set('costBasis', v)} /><//>` : null}
+    ${d.kind !== 'cash' && d.kind !== 'traditional' && d.kind !== 'other' ? html`<${Field} label="Cost basis ($)" hint=${d.unitId ? 'Total paid for the shares you hold (vest-day value for RSUs). Gains above this are taxed.' : 'What you paid / contributed, plus improvements. Gains above this are taxed.'}><${Num} value=${d.costBasis} placeholder="Defaults to today's value" onInput=${v => set('costBasis', v)} /><//>` : null}
     ${d.kind === 'property' ? html`<${Field} label=" "><label class="check"><input type="checkbox" checked=${!!d.primaryResidence} onChange=${e => set('primaryResidence', e.target.checked)} /> Primary residence (gain exclusion)</label><//>` : null}
     <${Field} label="Owned from" hint="Leave empty if you own it today. A buy event sets this automatically."><${DateIn} value=${d.ownedFrom} onInput=${v => set('ownedFrom', v)} /><//>
     <${Field} label="Notes" wide><${Text} value=${d.notes} onInput=${v => set('notes', v)} /><//>
@@ -346,7 +346,8 @@ function FlowForm({ plan, d, set, setD }) {
     </div>` : null}
     ${dir === 'income' && !d.pay ? html`<div><div class="section-label">Taxes</div><div class="form-grid">
       <${Field} label="Income tax"><${Select} value=${d.taxed} empty="Already net of tax" onChange=${v => set('taxed', v)} options=${[{ value: 'ordinary', label: 'Taxed at my ordinary rate' }]} /><//>
-      ${unit ? html`<${Field} label="Shares withheld for tax (%)" hint="Sell-to-cover at vest"><${Num} value=${d.withholdPct} onInput=${v => set('withholdPct', v)} /><//>` : null}
+      ${unit ? html`<${Field} label="Shares withheld for tax (%)" hint="Sell-to-cover at vest"><${Num} value=${d.withholdPct} onInput=${v => set('withholdPct', v)} /><//>
+        <${Field} label="Strike / cost per share ($)" hint="Cost basis of the shares this adds. Empty = the price on the day (no gain yet). For options, the exercise price; the spread is taxed when you sell."><${Num} value=${d.strike} onInput=${v => set('strike', v)} /><//>` : null}
     </div></div>` : null}`;
 }
 
@@ -486,7 +487,21 @@ const EVENT_TYPES = [
   { value: 'liquidate', label: 'Sell shares (once or on a schedule)' }
 ];
 
+const TAX_TIMING = [{ value: 'event', label: 'On the day of the sale' }, { value: 'taxTime', label: 'With that year’s taxes (April 15)' }];
+
+// When the tax on a sale is paid, and which tax year it belongs to.
+function TaxTimingFields({ plan, d, set, ymd, repeats }) {
+  const fallback = plan.settings.tax?.saleTiming === 'taxTime' ? 'taxTime' : 'event';
+  const base = Number(String(ymd || '').slice(0, 4)) || new Date().getFullYear();
+  const years = repeats ? ['Year of each sale', 'The year after each sale', 'Two years after each sale']
+    : [0, 1, 2].map(k => `${base + k}${k ? '' : ' (year of the sale)'}`);
+  return html`
+    <${Field} label="Tax is charged" hint="Pay the tax when you sell, or add it to that year's April 15 tax payment"><${Select} value=${d.taxTiming} empty=${`Plan setting: ${fallback === 'taxTime' ? 'with the year’s taxes' : 'on the day'}`} onChange=${v => set('taxTiming', v)} options=${TAX_TIMING} /><//>
+    ${(d.taxTiming || fallback) === 'taxTime' ? html`<${Field} label="Counts toward tax year" hint="Paid on April 15 of the year after"><${Select} value=${String(d.taxYearShift || 0)} onChange=${v => set('taxYearShift', Number(v) || undefined)} options=${years.map((label, k) => ({ value: String(k), label }))} /><//>` : null}`;
+}
+
 function EventForm({ plan, d, set }) {
+  const held = plan.accounts.find(a => a.id === d.assetId);
   return html`<div class="form-grid">
     <${Field} label="Type"><${Select} value=${d.type} onChange=${v => set('type', v)} options=${EVENT_TYPES} /><//>
     <${Field} label="Name"><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
@@ -494,8 +509,10 @@ function EventForm({ plan, d, set }) {
       <${Field} label="Asset"><${Select} value=${d.assetId} empty="Choose…" onChange=${v => set('assetId', v)} options=${accountOptions(plan, a => a.kind === 'property' || a.kind === 'other' || a.kind === 'brokerage')} /><//>
       <${Field} label="Date"><${DateIn} value=${d.date} onInput=${v => set('date', v)} /><//>
       <${Field} label="Sale price ($)" hint="Empty = modeled value on that date"><${Num} value=${d.price} onInput=${v => set('price', v)} /><//>
-      <${Field} label="Selling costs (% of price)"><${Num} value=${d.costPct} onInput=${v => set('costPct', v)} /><//>
+      <${Field} label="Selling costs (% of price)" hint="Commission, closing costs, etc. Subtracted from the gain before tax"><${Num} value=${d.costPct} onInput=${v => set('costPct', v)} /><//>
       <${Field} label="Fixed costs ($)"><${Num} value=${d.fixedCost} onInput=${v => set('fixedCost', v)} /><//>
+      <${Field} label="Cost basis for this sale ($)" hint=${`Empty = the asset's cost basis${held?.costBasis != null && held.costBasis !== '' ? ` (${money(held.costBasis)})` : ''}. Include improvements.`}><${Num} value=${d.basis} onInput=${v => set('basis', v)} /><//>
+      <${TaxTimingFields} plan=${plan} d=${d} set=${set} ymd=${d.date} />
       <${Field} label="Proceeds go to"><${Select} value=${d.to} empty="Primary cash" onChange=${v => set('to', v)} options=${accountOptions(plan)} /><//>
       <${Field} label=" " wide><label class="check"><input type="checkbox" checked=${!!d.useExclusion} onChange=${e => set('useExclusion', e.target.checked)} /> Apply the primary-residence gain exclusion</label><//>` : null}
     ${d.type === 'buy' ? html`
@@ -515,6 +532,8 @@ function EventForm({ plan, d, set }) {
       <${Field} label="Sell"><${Select} value=${d.mode || 'shares'} onChange=${v => set('mode', v)} options=${[{ value: 'shares', label: 'A number of shares' }, { value: 'usd', label: 'A dollar amount' }, { value: 'percent', label: 'A % of what I hold' }]} /><//>
       <${Field} label=${d.mode === 'usd' ? 'Amount ($, before tax)' : d.mode === 'percent' ? 'Percent of holding' : 'Shares'}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
       <${Field} label="Tax rate on gains (%)" hint="Empty = long-term capital-gains rate"><${Num} value=${d.taxRate} onInput=${v => set('taxRate', v)} /><//>
+      ${held?.unitId ? html`<${Field} label="Cost per share ($)" hint="Empty = the holding's average cost. Use it for particular lots (vest price, ISO strike)."><${Num} value=${d.basisPerShare} onInput=${v => set('basisPerShare', v)} /><//>` : null}
+      <${TaxTimingFields} plan=${plan} d=${d} set=${set} ymd=${d.schedule?.start || d.date} repeats=${!!d.schedule && d.schedule.freq !== 'once'} />
       <${Field} label="Proceeds go to"><${Select} value=${d.to} empty="Primary cash" onChange=${v => set('to', v)} options=${accountOptions(plan)} /><//>
       <div class="wide"><div class="section-label">When</div><${ScheduleEditor} value=${d.schedule || { freq: 'once', start: d.date || todayYMD() }} onChange=${v => set('schedule', v)} /></div>` : null}
   </div>`;

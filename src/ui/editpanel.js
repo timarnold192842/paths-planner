@@ -277,10 +277,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       return {
         fields: scheduled ? html`<span class="small muted">${describeSchedule(e.schedule)}</span>` : html`<${LiveDate} value=${e.date} label=${`${e.name} date`} onCommit=${v => v && edit('events', ev.id, 'date', v)} />`,
         meta: `${EVENT_KIND[e.type] || e.type}${e.assetId ? ` · ${name(e.assetId)}` : ''}${e.debtId ? ` · ${name(e.debtId)}` : ''}${e.price ? ` · ${money(e.price)}` : ''}${e.type === 'liquidate' && e.amount ? ` · ${e.mode === 'percent' ? `${e.amount}%` : e.mode === 'usd' ? money(e.amount) : `${e.amount} shares`}` : ''}`,
-        tags: e.type === 'sell' ? [
-          tied.flows.get(e.assetId) && { text: `Stops ${plural(tied.flows.get(e.assetId), 'cash flow')}`, cls: 'blue', title: 'Cash flows marked “stops when I sell” this asset end on the sale date' },
-          tied.loans.get(e.assetId) && { text: `Pays off ${plural(tied.loans.get(e.assetId), 'loan')}`, title: 'Loans secured by this asset are paid from the proceeds' }
-        ].filter(Boolean) : [],
+        tags: [
+          (e.type === 'sell' || e.type === 'liquidate') && (e.taxTiming || plan.settings.tax?.saleTiming) === 'taxTime' && { text: `Tax at tax time${e.taxYearShift ? ` (+${e.taxYearShift}y)` : ''}`, title: 'The tax on this sale is added to the April 15 payment for its tax year' },
+          e.type === 'sell' && tied.flows.get(e.assetId) && { text: `Stops ${plural(tied.flows.get(e.assetId), 'cash flow')}`, cls: 'blue', title: 'Cash flows marked “stops when I sell” this asset end on the sale date' },
+          e.type === 'sell' && tied.loans.get(e.assetId) && { text: `Pays off ${plural(tied.loans.get(e.assetId), 'loan')}`, title: 'Loans secured by this asset are paid from the proceeds' }
+        ].filter(Boolean),
         extra: e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" onCommit=${v => edit('events', ev.id, 'price', v)} /></label>
           ${e.type === 'sell' ? html`<label><span class="pm-l">Costs</span><${LiveNum} value=${e.costPct} width=${64} suffix="%" label="Selling costs" onCommit=${v => edit('events', ev.id, 'costPct', v ?? 0)} /></label>` : null}` : null,
         wide: !scheduled
