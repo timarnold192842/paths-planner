@@ -29,6 +29,19 @@ export function rsuFlow(g, account) {
   };
 }
 
+// Shares from a grant that has already vested are held in its stock account, on top of the
+// account's own balance, at the grant's cost per share (default: today's price).
+export function addVestedShares(plan, account, g) {
+  const shares = Math.max(0, Number(g.vested) || 0);
+  if (!shares) return;
+  const price = plan.units.find(u => u.id === account.unitId)?.price || 0;
+  const hasBasis = account.costBasis != null && account.costBasis !== '';
+  const own = hasBasis ? Number(account.costBasis) || 0 : (Number(account.balance) || 0) * price;
+  const perShare = g.basisPerShare != null && g.basisPerShare !== '' ? Math.max(0, Number(g.basisPerShare) || 0) : price;
+  account.balance = (Number(account.balance) || 0) + shares;
+  account.costBasis = own + shares * perShare;
+}
+
 // Vests still to come after the as-of date, up to the grant's end date.
 export function remainingVests(g, asOf) {
   const end = parseYMD(g.schedule?.end || '');

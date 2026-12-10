@@ -4,7 +4,7 @@
 
 import { clone, setPath, COLLECTIONS } from './model.js';
 import { applyChange } from './whatif.js';
-import { rsuFlow } from './grants.js';
+import { rsuFlow, addVestedShares } from './grants.js';
 
 export const activeWhatIfs = plan => (plan.whatIfs || []).filter(w => w.on).map(w => w.id);
 
@@ -99,8 +99,12 @@ export function compile(plan, sel = {}) {
   for (const g of out.grants) {
     if (g.type === 'iso') continue;
     const holding = out.accounts.find(a => a.id === g.accountId);
-    if (holding?.unitId && g.schedule) out.flows.push(rsuFlow(g, holding));
-    else diagnostics.push({ level: 'warn', code: 'grant-account', message: `"${g.name}" needs a stock account (one held in shares) that is switched on.`, ref: g.id });
+    if (!holding?.unitId) {
+      diagnostics.push({ level: 'warn', code: 'grant-account', message: `"${g.name}" needs a stock account (one held in shares) that is switched on.`, ref: g.id });
+      continue;
+    }
+    addVestedShares(out, holding, g);
+    if (g.schedule?.start && Number(g.amount) > 0) out.flows.push(rsuFlow(g, holding));
   }
   // References to accounts/debts that are switched off here.
   const live = new Set([...out.accounts.map(a => a.id), ...out.debts.map(d => d.id)]);

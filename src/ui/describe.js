@@ -12,7 +12,7 @@ const LABELS = {
   schedule: 'Schedule', 'schedule.start': 'Starts', 'schedule.end': 'Ends', 'schedule.freq': 'How often', 'schedule.dayOfMonth': 'Day of month',
   pay: 'Paycheck settings', 'pay.fedPct': 'Federal withholding', 'pay.statePct': 'State withholding', 'pay.deductions': 'Payroll deductions',
   taxTiming: 'Tax charged', taxYearShift: 'Tax year (years after the sale)', basis: 'Cost basis for this sale', basisPerShare: 'Cost per share', strike: 'Strike / cost per share',
-  accountId: 'Stock account', vested: 'Vested options', exerciseDate: 'Exercise & sell on', employer: 'Employer', fedPct: 'Federal withholding', statePct: 'State withholding', ytdGross: 'Vested this year', grantId: 'Sell from',
+  accountId: 'Stock account', vested: 'Vested balance', exerciseDate: 'Exercise & sell on', employer: 'Employer', fedPct: 'Federal withholding', statePct: 'State withholding', ytdGross: 'Vested this year', grantId: 'Sell from',
   assetId: 'Asset', debtId: 'Debt', securedBy: 'Secured by', proceedsTo: 'Money goes to', kind: 'Type', unitId: 'Held in'
 };
 const MONEY = new Set(['amount', 'balance', 'payment', 'price', 'fixedCost', 'creditLimit', 'costBasis', 'ytdGross', 'basis', 'basisPerShare', 'strike', 'loanAmount', 'feeFixed', 'pay.ytdGross']);

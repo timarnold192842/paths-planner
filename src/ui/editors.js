@@ -557,19 +557,20 @@ function GrantForm({ plan, d, set }) {
     <${Field} label="Type"><${Select} value=${d.type} onChange=${v => set('type', v || 'rsu')} options=${GRANT_TYPES.map(t => ({ value: t.id, label: t.label }))} /><//>
     <${Field} label="Name"><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
     <${Field} label="Stock account" wide hint="Vested shares are held here, and its balance is what has vested already. Create it as an account held in shares first."><${Select} value=${d.accountId} empty="Choose…" onChange=${v => set('accountId', v)} options=${accountOptions(plan, a => !!a.unitId)} /><//>
-    <${Field} label=${`${iso ? 'Options' : 'Shares'} per vest`} hint=${left ? `${left.count} more ${left.count === 1 ? 'vest' : 'vests'} · ${left.shares.toLocaleString()} ${word} through ${formatDate(left.last)}` : 'Add a last vest date to see what is still to vest'}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
+    <${Field} label=${`Vested balance (${word})`} hint=${iso ? 'Options you can already exercise today' : 'Shares from this grant you already hold. They are added to the stock account; leave its own balance for shares that are not part of a grant.'}><${Num} value=${d.vested} onInput=${v => set('vested', v)} /><//>
+    <${Field} label=${`${iso ? 'Options' : 'Shares'} per vest`} hint=${left ? `${left.count} more ${left.count === 1 ? 'vest' : 'vests'} · ${left.shares.toLocaleString()} ${word} through ${formatDate(left.last)}` : 'Add a last vest date to see what is still to vest. Fully vested? Clear the vest date and set the balance.'}><${Num} value=${d.amount} onInput=${v => set('amount', v)} /><//>
     <${Field} label="Vests"><${Select} value=${d.schedule?.freq || 'quarterly'} onChange=${v => set('schedule.freq', v || 'quarterly')} options=${VEST_FREQUENCIES.map(f => ({ value: f.id, label: f.label }))} /><//>
     <${Field} label="A vest date" hint="Any vest, past or next; the rest follow on the same day each month or quarter"><${DateIn} value=${d.schedule?.start} onInput=${v => set('schedule.start', v)} /><//>
     <${Field} label="Last vest"><${DateIn} value=${d.schedule?.end} onInput=${v => set('schedule.end', v)} /><//>
     ${iso ? html`
       <${Field} label="Strike price ($ per share)"><${Num} value=${d.strike} onInput=${v => set('strike', v)} /><//>
-      <${Field} label="Vested, not yet exercised" hint=${`${word[0].toUpperCase()}${word.slice(1)} you can already exercise today`}><${Num} value=${d.vested} onInput=${v => set('vested', v)} /><//>
       <${Field} label="Exercise and sell on" hint="All vested options are exercised and sold that day, and each later vest the day it vests. Empty = hold them: they count at price − strike but are never sold. Or sell some with a share-sale event."><${DateIn} value=${d.exerciseDate} onInput=${v => set('exerciseDate', v || undefined)} /><//>
       <${Field} label="Proceeds go to"><${Select} value=${d.to} empty="Primary cash" onChange=${v => set('to', v)} options=${accountOptions(plan)} /><//>
       <${TaxTimingFields} plan=${plan} d=${d} set=${set} ymd=${d.exerciseDate} repeats=${true} />
       <div class="wide small muted">Taxed as ordinary income on the spread (price − strike) when exercised and sold. Not modeled: AMT, holding for a qualifying sale, and options that expire.</div>`
     : html`
       <${Field} label="Employer" hint="Shares the Social Security wage cap with your paychecks from this employer"><${Text} value=${d.employer} onInput=${v => set('employer', v)} /><//>
+      <${Field} label="Cost per share of the vested balance ($)" hint="Empty = today's price (no gain yet)"><${Num} value=${d.basisPerShare} onInput=${v => set('basisPerShare', v)} /><//>
       <${Field} label="Federal withholding (%)" hint="Withheld in shares at each vest; 22% is the usual supplemental rate"><${Num} value=${d.fedPct} onInput=${v => set('fedPct', v)} /><//>
       <${Field} label="State withholding (%)"><${Num} value=${d.statePct} onInput=${v => set('statePct', v)} /><//>
       <${Field} label="Already vested this year ($ gross)" hint="Counts toward this year's wages and the Social Security cap"><${Num} value=${d.ytdGross} onInput=${v => set('ytdGross', v)} /><//>

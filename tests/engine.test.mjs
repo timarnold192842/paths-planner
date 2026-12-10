@@ -411,3 +411,15 @@ test('ISO exercise tax can wait for April, and options below their strike are le
   assert.equal(under.ledger.filter(l => /exercise/.test(l.name)).length, 0);
   near(under.grants.o2.at(-1), 0); // price 20 → worth nothing at strike 30
 });
+
+test('a fully vested RSU grant is just a balance: shares join the account with their own cost per share', () => {
+  const plan = grantPlan([{ id: 'g1', type: 'rsu', name: 'Old RSU', accountId: 'stock', vested: 400, basisPerShare: 6 }]);
+  const c = compile(plan);
+  assert.equal(c.plan.flows.length, 0);
+  assert.equal(c.diagnostics.length, 0);
+  const stock = c.plan.accounts.find(a => a.id === 'stock');
+  assert.equal(stock.balance, 500);
+  near(stock.costBasis, 100 * 10 + 400 * 6);
+  assert.equal(plan.accounts[1].balance, 100, 'the plan itself is untouched');
+  near(simulate(c.plan).accounts.stock[0], 500 * 10);
+});

@@ -311,7 +311,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       const word = iso ? 'options' : 'shares';
       return {
         fields: html`<${LiveNum} value=${e.amount} label=${`${e.name} ${word} per vest`} width=${84} suffix=${`${iso ? 'opt' : 'sh'}/vest`} onCommit=${v => edit('grants', g.id, 'amount', v ?? 0)} />`,
-        meta: `${iso ? 'ISO' : 'RSU'} · ${e.schedule?.freq === 'monthly' ? 'monthly' : 'quarterly'}${left ? ` · ${left.count} more, ${left.shares.toLocaleString()} ${word}, to ${formatMonthYear(toYMD(left.last || parseYMD(plan.asOf)))}` : ''}${iso ? ` · strike ${money(Number(e.strike) || 0, true)}${Number(e.vested) ? ` · ${Number(e.vested).toLocaleString()} vested` : ''}` : ''} · ${name(e.accountId)}`,
+        meta: `${iso ? 'ISO' : 'RSU'} · ${e.schedule?.freq === 'monthly' ? 'monthly' : 'quarterly'}${left && left.count ? ` · ${left.count} more, ${left.shares.toLocaleString()} ${word}, to ${formatMonthYear(toYMD(left.last))}` : e.schedule?.start ? '' : ' · fully vested'}${iso ? ` · strike ${money(Number(e.strike) || 0, true)}` : ''}${Number(e.vested) ? ` · ${Number(e.vested).toLocaleString()} ${word} vested` : ''} · ${name(e.accountId)}`,
         tags: [
           iso && (e.exerciseDate ? { text: `Exercise & sell ${formatMonthYear(e.exerciseDate)}`, cls: 'blue', title: 'All vested options are exercised and sold on this date' } : { text: 'Held', title: 'Counted at price − strike, never sold unless a share-sale event draws from it' }),
           iso && (e.taxTiming || plan.settings.tax?.saleTiming) === 'taxTime' && { text: 'Tax at tax time', title: 'The tax is added to the April 15 payment for its tax year' },
@@ -319,8 +319,8 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         ].filter(Boolean),
         extra: html`<label><span class="pm-l">A vest</span><${LiveDate} value=${e.schedule?.start} label="A vest date" onCommit=${v => v && edit('grants', g.id, 'schedule.start', v)} /></label>
           <label><span class="pm-l">Last vest</span><${LiveDate} value=${e.schedule?.end} label="Last vest date" onCommit=${v => edit('grants', g.id, 'schedule.end', v)} /></label>
+          <label><span class="pm-l">Vested</span><${LiveNum} value=${e.vested} width=${84} label=${`Vested balance (${word})`} onCommit=${v => edit('grants', g.id, 'vested', v ?? 0)} /></label>
           ${iso ? html`<label><span class="pm-l">Strike</span><${LiveNum} value=${e.strike} width=${70} label="Strike price" onCommit=${v => edit('grants', g.id, 'strike', v ?? 0)} /></label>
-            <label><span class="pm-l">Vested</span><${LiveNum} value=${e.vested} width=${84} label="Vested, not yet exercised" onCommit=${v => edit('grants', g.id, 'vested', v ?? 0)} /></label>
             <label><span class="pm-l">Exercise &amp; sell</span><${LiveDate} value=${e.exerciseDate} label="Exercise and sell on" onCommit=${v => edit('grants', g.id, 'exerciseDate', v)} /></label>` : null}`,
       };
     }));
