@@ -2,7 +2,7 @@
 // dates and on/off are edited in place and the chart follows as you type; a name opens the full
 // form in the same panel. While a what-if is being edited, every edit here is recorded as one
 // of its changes instead of changing the plan.
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { html, money, compact, cls } from './h.js';
 import { store, useUI } from '../store.js';
 import { describeSchedule, perYear } from '../engine/schedule.js';
@@ -60,7 +60,53 @@ function Switch({ on, onChange, label }) {
 
 const EVENT_KIND = { sell: 'Sale', buy: 'Purchase', payoff: 'Payoff', liquidate: 'Share sale' };
 
-export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
+const MIN_W = 320;
+const maxWidth = () => Math.max(MIN_W, Math.min(900, Math.round(window.innerWidth * 0.7)));
+const clampWidth = v => Math.max(MIN_W, Math.min(maxWidth(), Math.round(v)));
+
+// A drag handle on the panel's left edge; the width is remembered. Double-click restores the default.
+function PanelResizer({ width, setWidth }) {
+  const start = e => {
+    if (e.button) return;
+    e.preventDefault();
+    const panel = e.currentTarget.parentElement;
+    const startX = e.clientX;
+    const startW = panel.getBoundingClientRect().width;
+    document.body.classList.add('resizing-panel');
+    const move = ev => setWidth(clampWidth(startW + startX - ev.clientX));
+    const stop = () => {
+      document.body.classList.remove('resizing-panel');
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+  const key = e => {
+    const step = e.shiftKey ? 80 : 20;
+    const cur = width || e.currentTarget.parentElement.getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') setWidth(clampWidth(cur + step));
+    else if (e.key === 'ArrowRight') setWidth(clampWidth(cur - step));
+    else return;
+    e.preventDefault();
+  };
+  return html`<div class="ep-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the list (drag, or use the left and right arrow keys)" title="Drag to resize · double-click to reset"
+    onPointerDown=${start} onKeyDown=${key} onDblClick=${() => setWidth(null)}></div>`;
+}
+
+export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) {
+  // The list unmounts while a form is open; remember where it was scrolled so "‹ List" lands in the same place.
+  const listRef = useRef(null);
+  const savedScroll = useRef(0);
+  const onOpen = target => {
+    if (target && listRef.current) savedScroll.current = listRef.current.scrollTop;
+    openRaw(target);
+  };
+  useLayoutEffect(() => {
+    if (!open && listRef.current) listRef.current.scrollTop = savedScroll.current;
+  }, [!open]);
   const plan = store.plan;
   const w = findWhatIf(plan, whatIfId);
   const [tab, setTab] = useUI('panelTab', 'flows');
@@ -70,6 +116,8 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
   const [hideOff, setHideOff] = useUI('panelHideOff', false);
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [outlooks, setOutlooks] = useState(false);
+  const [storedWidth, setWidth] = useUI('panelWidth', null);
+  const width = storedWidth ? clampWidth(storedWidth) : null;
   useEffect(() => { setOnlyChanged(false); }, [w?.id]);
 
   const changed = useMemo(() => new Set((w?.changes || []).map(c => c.id)), [w]);
@@ -266,13 +314,14 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
   const anyOpen = foldKeys.some(k => !collapsed[`${tab}:${k}`]);
   const empty = !body.length || (tab === 'units' && body.length === 1 && !plan.units.length);
 
-  return html`<aside class=${cls('edit-panel', w && 'wi')} style=${w ? `--wi:${w.color}` : ''} aria-label=${w ? `Editing the what-if ${w.name}` : 'Your plan'}>
-    <div class="ep-head">
+  const closeBtn = html`<button type="button" class="btn sm icon ghost ep-close" aria-label="Hide the list" title="Hide the list" onClick=${onClose}>×</button>`;
+  return html`<aside class=${cls('edit-panel', w && 'wi')} style=${`${w ? `--wi:${w.color};` : ''}${width ? `--ep-w:${width}px` : ''}`} aria-label=${w ? `Editing the what-if ${w.name}` : 'Your plan'}>
+    <${PanelResizer} width=${width} setWidth=${setWidth} />
+    <div class=${cls('ep-head', !w && 'plain')}>
       <div class="ep-grip" aria-hidden="true"></div>
       ${w ? html`<div class="ep-title"><h3><span class="dot" style=${`background:${w.color}`}></span>Editing “${w.name}”</h3><div class="small">Edits here apply only when this what-if is on</div></div>
-          <button type="button" class="btn sm primary" onClick=${onDone}>Done</button>`
-        : html`<div class="ep-title"><h3>Your plan</h3><div class="small muted">Edits here change the plan itself</div></div>`}
-      <button type="button" class="btn sm icon ghost ep-close" aria-label="Hide the list" title="Hide the list" onClick=${onClose}>×</button>
+          <button type="button" class="btn sm primary" onClick=${onDone}>Done</button>` : null}
+      ${closeBtn}
     </div>
     ${open ? html`<${ItemEditor} key=${`${open.id}:${w?.id || ''}`} coll=${open.coll} id=${open.id} whatIfId=${w?.id} onClose=${() => onOpen(null)} onOpen=${onOpen} />` : html`
       <div class="ep-tools">
@@ -287,7 +336,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen, onClose }) {
           ${foldKeys.length ? html`<button type="button" class="linkish fold-all" onClick=${() => setCollapsed({ ...collapsed, ...Object.fromEntries(foldKeys.map(k => [`${tab}:${k}`, anyOpen])) })}>${anyOpen ? 'Collapse all' : 'Expand all'}</button>` : null}
         </div>
       </div>
-      <div class="ep-list" data-sort-scroll>${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
+      <div class="ep-list" data-sort-scroll ref=${listRef}>${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
     ${outlooks ? html`<${OutlookSheet} onClose=${() => setOutlooks(false)} />` : null}
   </aside>`;
 }

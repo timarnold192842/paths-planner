@@ -58,13 +58,12 @@ function App() {
     <header class="topbar">
       <a class="brand" href="#/" aria-label="Paths: back to the plan"><span class="brand-mark"><${Icon} name="scenarios" /></span></a>
       <h1>${plan.name}</h1>
-      ${home ? null : html`<a class="btn sm" href="#/">‹ Back to the plan</a>`}
       <div class="spacer"></div>
       <${SaveStatus} />
       <button class="btn sm icon ghost" title="Undo (⌘Z)" aria-label="Undo" disabled=${!store.canUndo()} onClick=${() => store.undo()}>${html`<${Icon} name="undo" />`}</button>
       <button class="btn sm icon ghost" title="Redo (⇧⌘Z)" aria-label="Redo" disabled=${!store.canRedo()} onClick=${() => store.redo()}>${html`<${Icon} name="redo" />`}</button>
-      ${home ? html`<button type="button" class=${cls('btn sm', listOpen && 'pressed')} aria-pressed=${listOpen} title=${listOpen ? 'Hide the list to give the chart more room' : 'Show the list to edit amounts, dates and on/off'} onClick=${() => setListOpen(!listOpen)}><${Icon} name="plan" /><span class="hide-sm">${listOpen ? 'Hide list' : 'Show list'}</span></button>` : null}
-      <a class=${cls('btn sm icon ghost', page === 'settings' && 'pressed')} href="#/settings" title="Settings & data" aria-label="Settings and data"><${Icon} name="settings" /></a>
+      ${home ? html`<button type="button" class=${cls('btn sm', listOpen && 'pressed')} aria-pressed=${listOpen} title=${listOpen ? 'Hide the list to give the chart more room' : 'Show the list to edit amounts, dates and on/off'} onClick=${() => setListOpen(!listOpen)}><${Icon} name="panel" /><span class="hide-sm">${listOpen ? 'Hide list' : 'Show list'}</span></button>` : null}
+      <a class=${cls('btn sm icon ghost', page === 'settings' && 'pressed')} href=${page === 'settings' ? '#/' : '#/settings'} title=${page === 'settings' ? 'Close settings' : 'Settings & data'} aria-label=${page === 'settings' ? 'Close settings' : 'Settings and data'}><${Icon} name="settings" /></a>
     </header>
     <div class="workspace">
       <main class="page" id="main">${page === 'settings' ? html`<${Settings} />` : page === 'checkin' ? html`<${CheckIn} />`
