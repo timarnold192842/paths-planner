@@ -180,10 +180,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       <div class="prow-fields">${fields}
         <button type="button" class=${cls('more-btn', more === item.id && 'on')} aria-expanded=${more === item.id} aria-label="More fields" title="More fields" onClick=${() => setMore(more === item.id ? null : item.id)}>⋯</button>
       </div>
-      <div class="prow-meta">${meta}${tags.map(t => html` <span class=${cls('badge', t.cls)} title=${t.title}>${t.text}</span>`)}${
-        mine ? html` <span class="badge wi">Only in this what-if</span>`
-        : others.length ? html` <span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span>`
-        : isChanged ? html` <span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span> <button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button>` : null}</div>
+      <div class="prow-meta">${meta}</div>
+      ${tags.length || mine || others.length || isChanged ? html`<div class="prow-tags">${tags.map(t => html`<span class=${cls('badge', t.cls)} title=${t.title}>${t.text}</span>`)}${
+        mine ? html`<span class="badge wi">Only in this what-if</span>`
+        : others.length ? html`<span class="badge" title="Off in your plan; a what-if switches it on">Only in ${others.map(x => x.name).join(', ')}</span>`
+        : isChanged ? html`<span class="badge wi" title=${changesFor(w, item.id).map(c => describeChange(plan, c).text).join('\n')}>Changed here</span><button type="button" class="linkish reset" title="Go back to the plan's values" onClick=${() => store.update(p => { resetItem(p, w.id, item.id); })}>reset</button>` : null}</div>` : null}
       ${more === item.id ? html`<div class="prow-more">${extra}
         <button type="button" class="btn sm all-opts" onClick=${() => onOpen({ coll, id: item.id })}>All options ›</button>
       </div>` : null}
