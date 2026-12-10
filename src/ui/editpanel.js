@@ -26,8 +26,8 @@ function LiveNum({ value, onCommit, label, width = 92, suffix }) {
   const commit = t => { const n = t === '' ? null : Number(t); if (t === '' || Number.isFinite(n)) onCommit(n); };
   const mag = Math.abs(Number(value) || 0);
   const step = mag >= 10000 ? 500 : mag >= 1000 ? 50 : mag >= 100 ? 10 : mag >= 10 ? 1 : 0.25;
-  return html`<label class="live-num" style=${`width:${width}px`}>
-    <input type="number" inputmode="decimal" step=${step} value=${text} aria-label=${label}
+  return html`<label class="live-num">
+    <input type="number" inputmode="decimal" step=${step} value=${text} aria-label=${label} style=${`width:${width}px`}
       onFocus=${() => { focused.current = true; }}
       onBlur=${e => { focused.current = false; clearTimeout(timer.current); commit(e.target.value); }}
       onInput=${e => { const t = e.target.value; setText(t); clearTimeout(timer.current); timer.current = setTimeout(() => commit(t), 250); }}
