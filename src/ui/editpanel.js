@@ -13,25 +13,39 @@ import { ItemEditor, blankItem, flowDirection } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
 import { describeChange } from './describe.js';
+import { parseMoney, formatMoneyInput } from './moneyinput.js';
 import { remainingVests, shareFlowCandidates, convertShareFlows, grantTotals } from '../engine/grants.js';
 
 const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['grants', 'Grants', 'Grant'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
 
 // A number box that keeps its own text while focused and commits shortly after typing stops.
-function LiveNum({ value, onCommit, label, width = 92, suffix }) {
-  const [text, setText] = useState(value ?? '');
+function LiveNum({ value, onCommit, label, width = 92, suffix, usd }) {
+  const show = v => (usd ? formatMoneyInput(v) : v ?? '');
+  const [text, setText] = useState(show(value));
   const focused = useRef(false);
   const timer = useRef(0);
-  useEffect(() => { if (!focused.current) setText(value ?? ''); }, [value]);
-  const commit = t => { const n = t === '' ? null : Number(t); if (t === '' || Number.isFinite(n)) onCommit(n); };
+  useEffect(() => { if (!focused.current) setText(show(value)); }, [value]);
+  const parse = t => (usd ? parseMoney(t) : t === '' ? null : Number.isFinite(Number(t)) ? Number(t) : undefined);
+  const commit = t => { const n = parse(t); if (n !== undefined) { onCommit(n); return n; } return undefined; };
   const mag = Math.abs(Number(value) || 0);
   const step = mag >= 10000 ? 500 : mag >= 1000 ? 50 : mag >= 100 ? 10 : mag >= 10 ? 1 : 0.25;
+  // Dollar amounts show as "$1,234" at rest and as a plain number while typing; either is accepted.
+  const keys = e => {
+    if (e.key === 'Enter') { clearTimeout(timer.current); commit(e.target.value); e.target.blur(); return; }
+    if (!usd || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const cur = parseMoney(e.target.value);
+    const next = Math.round(((typeof cur === 'number' ? cur : 0) + (e.key === 'ArrowUp' ? step : -step)) * 100) / 100;
+    setText(String(next));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => commit(String(next)), 250);
+  };
   return html`<label class="live-num">
-    <input type="number" inputmode="decimal" step=${step} value=${text} aria-label=${label} style=${`width:${width}px`}
-      onFocus=${() => { focused.current = true; }}
-      onBlur=${e => { focused.current = false; clearTimeout(timer.current); commit(e.target.value); }}
+    <input type=${usd ? 'text' : 'number'} inputmode="decimal" step=${usd ? undefined : step} value=${text} aria-label=${label} style=${`width:${usd ? width + 20 : width}px`} autocomplete="off"
+      onFocus=${e => { focused.current = true; if (usd) { setText(value == null ? '' : String(value)); const el = e.target; setTimeout(() => el.select?.(), 0); } }}
+      onBlur=${e => { focused.current = false; clearTimeout(timer.current); const n = commit(e.target.value); setText(show(n === undefined ? value : n)); }}
       onInput=${e => { const t = e.target.value; setText(t); clearTimeout(timer.current); timer.current = setTimeout(() => commit(t), 250); }}
-      onKeyDown=${e => { if (e.key === 'Enter') { clearTimeout(timer.current); commit(e.target.value); e.target.blur(); } }} />
+      onKeyDown=${keys} />
     ${suffix ? html`<span class="suffix">${suffix}</span>` : null}
   </label>`;
 }
@@ -222,7 +236,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       : dir === 'transfer' ? `${from.join(', then ') || name(cashId)} → ${name(e.to)}`
       : `from ${from.length ? from.join(', then ') : name(cashId)}${from.length && e.from.at(-1) !== cashId ? `, then ${name(cashId)}` : ''}`;
     return {
-      fields: html`<span class=${cls('sign', dir === 'income' ? 'pos' : '')}>${dir === 'income' ? '+' : dir === 'expense' ? '−' : '⇄'}</span><${LiveNum} value=${e.amount} label=${`${e.name} amount`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('flows', f.id, 'amount', v ?? 0)} />`,
+      fields: html`<span class=${cls('sign', dir === 'income' ? 'pos' : '')}>${dir === 'income' ? '+' : dir === 'expense' ? '−' : '⇄'}</span><${LiveNum} value=${e.amount} label=${`${e.name} amount`} usd=${!unit} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('flows', f.id, 'amount', v ?? 0)} />`,
       meta: `${describeSchedule(e.schedule)}${!once && e.schedule?.end ? ` until ${formatDate(e.schedule.end)}` : ''}${e.growth ? ` · ${e.growth > 0 ? '+' : ''}${e.growth}%/yr` : ''}${yearly && !once ? ` · ${compact(yearly)}/yr` : ''} · ${route}`,
       tags: [
         e.whileOwned && { text: `While I own ${name(e.whileOwned)}`, cls: 'blue', title: `Stops on the day ${name(e.whileOwned)} is sold` },
@@ -262,7 +276,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       return html`<div key=${k.id}>${groupHead(k.id, k.label, items.length, compact(total))}${isOpen(k.id) ? items.map(a => row('accounts', a, k.id, ids, e => {
         const unit = plan.units.find(u => u.id === e.unitId);
         return {
-          fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
+          fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} usd=${!unit} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
           meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)} at ${money(unit.price, true)}` : ''}${e.costBasis != null && e.costBasis !== '' ? ` · basis ${compact(e.costBasis)}` : ''}${e.ownedFrom ? ` · from ${formatDate(e.ownedFrom)}` : ''}`,
           tags: [
             a.id === cashId && { text: 'Primary cash', cls: 'blue', title: 'Pays anything not covered elsewhere; the only account that can go negative' },
@@ -279,7 +293,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
     const items = plan.debts.filter(shown);
     const ids = items.map(d => d.id);
     body = items.map(d => row('debts', d, '', ids, e => ({
-      fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
+      fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} usd onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
       meta: `${e.rate || 0}%${(e.rateSteps || []).length ? ` → ${e.rateSteps.map(x => `${x.rate}% from ${formatMonthYear(x.date)}`).join(', ')}` : ''} · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: `paid off over ${e.termMonths || '?'} months`, interestOnly: 'interest only', minimum: `minimum ${e.minPct ?? 1}% (at least ${money(e.payment)})` }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${e.start ? ` · starts ${formatDate(e.start)}` : ''}${e.proceedsTo ? ` · → ${name(e.proceedsTo)}` : ''}`,
       tags: [
         Number(e.creditLimit) > 0 && { text: `Credit line ${compact(e.creditLimit)}` },
@@ -287,7 +301,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         e.securedBy && { text: `Secured by ${name(e.securedBy)}`, title: `Paid off from the proceeds when ${name(e.securedBy)} is sold` }
       ].filter(Boolean),
       extra: html`<label><span class="pm-l">Rate</span><${LiveNum} value=${e.rate} width=${70} suffix="%" label="Interest rate" onCommit=${v => edit('debts', d.id, 'rate', v ?? 0)} /></label>
-        <label><span class="pm-l">Payment</span><${LiveNum} value=${e.payment} width=${84} label="Monthly payment" onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
+        <label><span class="pm-l">Payment</span><${LiveNum} value=${e.payment} width=${84} label="Monthly payment" usd onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
         <label><span class="pm-l">Pay off on</span><${LiveDate} value=${e.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
         ${e.start || e.proceedsTo ? html`<label><span class="pm-l">Starts</span><${LiveDate} value=${e.start} label="Start date" onCommit=${v => edit('debts', d.id, 'start', v)} /></label>` : null}`
     })));
@@ -309,7 +323,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         extra: html`<label><span class="pm-l">A vest</span><${LiveDate} value=${e.schedule?.start} label="A vest date" onCommit=${v => v && edit('grants', g.id, 'schedule.start', v)} /></label>
           <label><span class="pm-l">Last vest</span><${LiveDate} value=${e.schedule?.end} label="Last vest date" onCommit=${v => edit('grants', g.id, 'schedule.end', v)} /></label>
           <label><span class="pm-l">Vested</span><${LiveNum} value=${e.vested} width=${84} label=${`Vested balance (${word})`} onCommit=${v => edit('grants', g.id, 'vested', v ?? 0)} /></label>
-          ${iso ? html`<label><span class="pm-l">Strike</span><${LiveNum} value=${e.strike} width=${70} label="Strike price" onCommit=${v => edit('grants', g.id, 'strike', v ?? 0)} /></label>
+          ${iso ? html`<label><span class="pm-l">Strike</span><${LiveNum} value=${e.strike} width=${70} label="Strike price" usd onCommit=${v => edit('grants', g.id, 'strike', v ?? 0)} /></label>
             <label><span class="pm-l">Exercise &amp; sell</span><${LiveDate} value=${e.exerciseDate} label="Exercise and sell on" onCommit=${v => edit('grants', g.id, 'exerciseDate', v)} /></label>` : null}`,
       };
     }));
@@ -326,7 +340,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
           e.type === 'sell' && tied.flows.get(e.assetId) && { text: `Stops ${plural(tied.flows.get(e.assetId), 'cash flow')}`, cls: 'blue', title: 'Cash flows marked “stops when I sell” this asset end on the sale date' },
           e.type === 'sell' && tied.loans.get(e.assetId) && { text: `Pays off ${plural(tied.loans.get(e.assetId), 'loan')}`, title: 'Loans secured by this asset are paid from the proceeds' }
         ].filter(Boolean),
-        extra: e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" onCommit=${v => edit('events', ev.id, 'price', v)} /></label>
+        extra: e.type === 'sell' || e.type === 'buy' ? html`<label><span class="pm-l">Price</span><${LiveNum} value=${e.price} width=${100} label="Price (empty = modeled value)" usd onCommit=${v => edit('events', ev.id, 'price', v)} /></label>
           ${e.type === 'sell' ? html`<label><span class="pm-l">Costs</span><${LiveNum} value=${e.costPct} width=${64} suffix="%" label="Selling costs" onCommit=${v => edit('events', ev.id, 'costPct', v ?? 0)} /></label>` : null}` : null,
         wide: !scheduled
       };
@@ -337,7 +351,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
     body = items.map(u => row('units', u, '', ids, e => {
       const asm = plan.assumptions.find(a => a.id === e.assumptionId);
       return {
-        fields: html`<${LiveNum} value=${e.price} label=${`${e.name} price today`} suffix="/sh" onCommit=${v => edit('units', u.id, 'price', v ?? 0)} />`,
+        fields: html`<${LiveNum} value=${e.price} label=${`${e.name} price today`} suffix="/sh" usd onCommit=${v => edit('units', u.id, 'price', v ?? 0)} />`,
         meta: asm ? `${asm.name}: ${asm.cases.map(c => c.name).join(' · ')}` : `single price path${e.growth ? ` · +${e.growth}%/yr` : ''}`,
         extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth after the last target" onCommit=${v => edit('units', u.id, 'growth', v ?? 0)} /></label>`
       };

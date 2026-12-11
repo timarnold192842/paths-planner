@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createContext } from 'preact';
+import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { parseMoney, formatMoneyInput, editMoneyInput } from './moneyinput.js';
 import { html, money, cls } from './h.js';
 import { store } from '../store.js';
 import { ACCOUNT_KINDS, kindInfo, newId, clone } from '../engine/model.js';
@@ -11,14 +13,16 @@ import { payPreview, suggestedFedPct, ssWageBase, PAYROLL } from '../engine/payr
 import { parseYMD } from '../engine/dates.js';
 
 // ---------- generic fields ----------
+// Lets a number box know its label, so a "($)" label makes it a dollar amount.
+const FieldLabel = createContext('');
 export function Field({ label, hint, children, wide }) {
-  return html`<label class=${cls('field', wide && 'wide')}><span>${label}</span>${children}${hint ? html`<span class="hint">${hint}</span>` : null}</label>`;
+  return html`<label class=${cls('field', wide && 'wide')}><span>${label}</span><${FieldLabel.Provider} value=${typeof label === 'string' ? label : ''}>${children}<//>${hint ? html`<span class="hint">${hint}</span>` : null}</label>`;
 }
 
 // Inputs keep their own text while you type and report the value shortly after you stop (or
 // when you leave the field), so every keystroke doesn't re-run the plan.
-function useBuffered(value, onInput, parse, delay = 250) {
-  const show = v => (v == null ? '' : String(v));
+// `show` is how a value looks at rest, `edit` how it looks while being typed into.
+function useBuffered(value, onInput, parse, delay = 250, { show = v => (v == null ? '' : String(v)), edit = show } = {}) {
   const [text, setText] = useState(show(value));
   const live = useRef({});
   live.current.onInput = onInput;
@@ -36,8 +40,19 @@ function useBuffered(value, onInput, parse, delay = 250) {
   useEffect(() => flush, []);
   return {
     value: text,
-    onFocus: () => { focused.current = true; },
-    onBlur: () => { focused.current = false; if (live.current.pending == null) setText(show(live.current.value)); else flush(); },
+    onFocus: e => {
+      focused.current = true;
+      if (live.current.pending == null) setText(edit(live.current.value));
+      if (edit !== show) { const el = e.target; setTimeout(() => el.select?.(), 0); }
+    },
+    onBlur: e => {
+      focused.current = false;
+      const t = live.current.pending;
+      if (t == null) { setText(show(live.current.value)); return; }
+      flush();
+      const v = parse(t);
+      setText(show(v === undefined ? live.current.value : v));
+    },
     onInput: e => {
       const t = e.target.value;
       setText(t);
@@ -52,9 +67,24 @@ function useBuffered(value, onInput, parse, delay = 250) {
 // undefined = "not a usable value yet, don't report it".
 const parseNum = t => (t === '' ? null : Number.isFinite(Number(t)) ? Number(t) : undefined);
 
-export function Num({ value, onInput, step = 'any', placeholder, min }) {
-  const b = useBuffered(value, onInput, parseNum);
-  return html`<input type="number" inputmode="decimal" step=${step} min=${min} placeholder=${placeholder} ...${b} />`;
+const MONEY_FORMAT = { show: formatMoneyInput, edit: editMoneyInput };
+
+export function Num({ value, onInput, step = 'any', placeholder, min, usd }) {
+  const label = useContext(FieldLabel);
+  const money = usd ?? label.includes('$');
+  const b = useBuffered(value, onInput, money ? parseMoney : parseNum, 250, money ? MONEY_FORMAT : undefined);
+  if (!money) return html`<input type="number" inputmode="decimal" step=${step} min=${min} placeholder=${placeholder} ...${b} />`;
+  // Dollar amounts are plain text so they can show "$1,234.50" and accept it back; ↑/↓ still nudge by 1.
+  const keys = e => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return b.onKeyDown(e);
+    e.preventDefault();
+    const cur = parseMoney(e.target.value);
+    const next = (typeof cur === 'number' ? cur : 0) + (e.key === 'ArrowUp' ? 1 : -1);
+    e.target.value = String(next);
+    b.onInput(e);
+    return undefined;
+  };
+  return html`<input type="text" inputmode="decimal" autocomplete="off" placeholder=${placeholder} ...${b} onKeyDown=${keys} />`;
 }
 
 export function Text({ value, onInput, placeholder, label }) {
