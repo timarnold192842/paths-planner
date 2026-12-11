@@ -13,7 +13,7 @@ import { ItemEditor, blankItem, flowDirection } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
 import { describeChange } from './describe.js';
-import { remainingVests, shareFlowCandidates, convertShareFlows } from '../engine/grants.js';
+import { remainingVests, shareFlowCandidates, convertShareFlows, grantTotals } from '../engine/grants.js';
 
 const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['grants', 'Grants', 'Grant'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
 
@@ -368,6 +368,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
   const n = w ? new Set(w.changes.map(c => c.id)).size : 0;
   const foldKeys = tab === 'flows' ? [...plan.groups.map(g => g.id), ''] : tab === 'accounts' ? ACCOUNT_KINDS.map(k => k.id) : [];
   const anyOpen = foldKeys.some(k => !collapsed[`${tab}:${k}`]);
+  const totals = useMemo(() => (tab === 'grants' ? grantTotals(plan, plan.grants.map(g => effectiveItem(g, w))) : []), [plan, w, tab]);
   // Recurring share flows (old way of entering RSU/ISO vests) can be turned into grants.
   const candidates = useMemo(() => (w ? [] : shareFlowCandidates(plan)), [plan, w]);
   const convert = () => {
@@ -400,6 +401,11 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
         </div>
       </div>
       <div class="ep-list" data-sort-scroll ref=${listRef}>
+        ${tab === 'grants' ? totals.map(t => html`<div class="ep-summary small" key=${t.account.id}>
+          <div><b>${t.account.name}</b> at ${money(t.price, true)}/share <span class="faint">(Prices tab)</span></div>
+          <div>Vested now <b>${money(t.vested)}</b> <span class="muted">· shares ${money(t.shares + t.rsuShares)}${t.options ? ` · options ${money(t.options)} (price − strike)` : ''}</span></div>
+          <div>Still to vest <b>${money(t.unvested)}</b> <span class="muted">· RSUs ${money(t.unvestedRsu)}${t.unvestedOptions ? ` · options ${money(t.unvestedOptions)}` : ''}, before tax</span></div>
+        </div>`) : null}
         ${candidates.length && (tab === 'flows' || tab === 'grants') ? html`<div class="ep-banner small"><span><b>${plural(candidates.length, 'cash flow')}</b> add shares on a vesting schedule (${candidates.slice(0, 3).map(f => f.name).join(', ')}${candidates.length > 3 ? '…' : ''}). They fit better as grants.</span><button type="button" class="btn sm" onClick=${convert}>Convert to grants</button></div>` : null}
         ${body}${empty ? html`<div class="empty small">${q || onlyChanged || hideOff ? 'Nothing matches.' : 'Nothing here yet.'}</div>` : null}</div>`}
     ${outlooks ? html`<${OutlookSheet} onClose=${() => setOutlooks(false)} />` : null}

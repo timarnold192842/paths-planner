@@ -42,6 +42,33 @@ export function addVestedShares(plan, account, g) {
   account.costBasis = own + shares * perShare;
 }
 
+// What the company stock is worth today at the unit's current price, per stock account:
+// what has vested (shares held, plus vested options at price − strike) and what is still to vest.
+// `grants` are the switched-on grants as the plan sees them (what-if changes applied).
+export function grantTotals(plan, grants) {
+  const out = new Map();
+  const slot = account => {
+    if (!out.has(account.id)) {
+      const unit = plan.units.find(u => u.id === account.unitId);
+      out.set(account.id, { account, unit, price: unit?.price || 0, shares: (Number(account.balance) || 0) * (unit?.price || 0), rsuShares: 0, options: 0, unvestedRsu: 0, unvestedOptions: 0, grants: 0 });
+    }
+    return out.get(account.id);
+  };
+  for (const account of plan.accounts.filter(a => a.unitId)) slot(account);
+  for (const g of grants) {
+    const account = plan.accounts.find(a => a.id === g.accountId && a.unitId);
+    if (!account || g.enabled === false) continue;
+    const t = slot(account);
+    const vested = Math.max(0, Number(g.vested) || 0);
+    const left = remainingVests(g, plan.asOf)?.shares || 0;
+    const spread = Math.max(0, t.price - (Number(g.strike) || 0));
+    t.grants += 1;
+    if (g.type === 'iso') { t.options += vested * spread; t.unvestedOptions += left * spread; }
+    else { t.rsuShares += vested * t.price; t.unvestedRsu += left * t.price; }
+  }
+  return [...out.values()].filter(t => t.grants || t.shares).map(t => ({ ...t, vested: t.shares + t.rsuShares + t.options, unvested: t.unvestedRsu + t.unvestedOptions }));
+}
+
 // Vests still to come after the as-of date, up to the grant's end date.
 export function remainingVests(g, asOf) {
   const end = parseYMD(g.schedule?.end || '');

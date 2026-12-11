@@ -436,3 +436,15 @@ test('RSU withholding is worked out in dollars at the vest-day price and paid in
   const shares = ymd => valueOn(run, 'stock', ymd) / run.units.aur[Math.round((D(ymd) - D('2026-01-01')) / 86400000)];
   near(shares('2026-02-02') - shares('2026-01-31'), 100 * (1 - 0.3579), 0.001);
 });
+
+test('grant totals: vested value (shares + options at price − strike) and what is still to vest', async () => {
+  const { grantTotals } = await import('../src/engine/grants.js');
+  const plan = grantPlan([
+    { id: 'r', type: 'rsu', name: 'RSU', accountId: 'stock', vested: 50, amount: 10, schedule: { freq: 'quarterly', start: '2026-02-01', end: '2026-11-01' } },
+    { id: 'o', type: 'iso', name: 'ISO', accountId: 'stock', strike: 4, vested: 100, amount: 20, schedule: { freq: 'monthly', start: '2026-02-01', end: '2026-04-01' } }
+  ]);
+  const [t] = grantTotals(plan, plan.grants);
+  // price $10: held 100 + 50 RSU shares; 100 options × $6; 4 RSU vests × 10 sh; 3 option vests × 20 × $6
+  near(t.vested, (100 + 50) * 10 + 100 * 6);
+  near(t.unvested, 4 * 10 * 10 + 3 * 20 * 6);
+});
