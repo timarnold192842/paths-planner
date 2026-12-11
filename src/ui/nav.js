@@ -1,4 +1,4 @@
-// Hash routing: #/ (the plan), #/checkin, #/settings
+// Hash routing: #/ (the plan), #/checkin, #/emergency, #/settings
 import { useEffect, useState } from 'preact/hooks';
 
 export function navigate(route) {

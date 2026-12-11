@@ -50,6 +50,17 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the model and engine rules.
 Plans are saved in your browser (local storage). Use **Settings → Export backup** to move a plan
 between devices; server sync is the next milestone. This repository contains no personal data.
 
+## Emergency summary
+
+The shield button in the top bar opens a printable "if something happens to me" guide for a spouse
+or family member: what to do first, who to call, how to get into the logins, and one card per
+account and debt (holder, account number, owner, beneficiary, what to do). Fill in what the plan
+does not hold, check the Preview, then **Print / Save as PDF** (Letter, portrait). Sign-in is
+recorded as a website, a username and the *name* of the password-manager item; there is no field
+for passwords, PINs, security answers or full SSNs. The details are saved with the plan, unencrypted;
+**Settings → Export without emergency details** makes a file that is safe to share, and importing
+it later keeps the details already in the browser.
+
 ## Development
 
 No build step — native ES modules with vendored [Preact](https://preactjs.com),

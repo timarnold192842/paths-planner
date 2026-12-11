@@ -123,6 +123,7 @@ const hrefOf = site => { const s = String(site || '').trim(); return s ? (/^[a-z
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const about = v => `about ${usd.format(Math.round(v / 100) * 100)}`;
+const count = v => Math.round(Number(v) || 0).toLocaleString('en-US');
 const dollars = v => usd.format(Math.round(v));
 const ordinal = n => { const t = n % 100; return `${n}${t >= 11 && t <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[n % 10] || 'th'}`; };
 const joinNames = names => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
@@ -242,8 +243,10 @@ function signIn(plan, d) {
   return lines;
 }
 
+// Fields that come from the plan (rate, payment...) are never printed as blank lines to fill in.
 function fieldSet(spec, blanks) {
-  return spec.filter(f => (f.lines ? f.lines.length : filled(f.value)) || blanks).map(f => ({ ...f, blank: !(f.lines ? f.lines.length : filled(f.value)) }));
+  const has = f => (f.lines ? f.lines.length : filled(f.value));
+  return spec.filter(f => has(f) || (blanks && !f.computed)).map(f => ({ ...f, blank: !has(f) }));
 }
 
 function ownerText(d) {
@@ -285,7 +288,7 @@ export function buildDoc(plan, opts = {}) {
         ...(physical ? [] : [{ label: 'Sign in', lines: signIn(plan, d) }]),
         { label: 'Owner', value: ownerText(d) },
         ...(physical ? [] : [{ label: 'Beneficiary', value: beneficiaryText(d) }]),
-        { label: 'Successor owner', value: a.kind === 'education' ? d.successorOwner : '' },
+        ...(a.kind === 'education' ? [{ label: 'Successor owner', value: d.successorOwner }] : []),
         { label: 'Phone', value: d.phone },
         { label: 'Papers and statements', value: d.docs }
       ], blanks),
@@ -308,7 +311,7 @@ export function buildDoc(plan, opts = {}) {
         card.tables.push({
           title: 'Grants',
           head: ['Grant', 'Type', 'Vested', 'Still to vest', 'Strike'],
-          rows: grants.map(g => [g.name || 'Grant', g.type === 'iso' ? 'Options' : 'Shares', `${Number(g.vested) || 0}`, `${remainingVests(g, plan.asOf)?.shares || 0}`, g.type === 'iso' && g.strike != null && g.strike !== '' ? `$${Number(g.strike)}` : '—'])
+          rows: grants.map(g => [g.name || 'Grant', g.type === 'iso' ? 'Options' : 'Shares', count(g.vested), count(remainingVests(g, plan.asOf)?.shares), g.type === 'iso' && g.strike != null && g.strike !== '' ? `$${Number(g.strike)}` : '—'])
         });
       }
     }
@@ -330,11 +333,11 @@ export function buildDoc(plan, opts = {}) {
         { label: 'Account number', value: number(d.accountNumber), mono: true },
         { label: 'Sign in', lines: signIn(plan, d) },
         { label: 'In whose name', value: ownerText(d) },
-        { label: 'Interest rate', value: balances && Number(x.rate) ? `${Number(x.rate)}%` : '' },
-        { label: 'Payment', value: balances && Number(x.payment) ? `${dollars(x.payment)} on the ${ordinal(Number(x.paymentDay) || 1)}` : '' },
-        { label: 'Paid from', value: payer?.name || '' },
-        { label: 'Paid off by', value: x.payoffDate ? formatDate(parseYMD(x.payoffDate)) : '' },
-        { label: 'Secured by', value: secured },
+        { label: 'Interest rate', computed: true, value: balances && Number(x.rate) ? `${Number(x.rate)}%` : '' },
+        { label: 'Payment', computed: true, value: balances && Number(x.payment) ? `${dollars(x.payment)} on the ${ordinal(Number(x.paymentDay) || 1)}` : '' },
+        { label: 'Paid from', computed: true, value: payer?.name || '' },
+        { label: 'Paid off by', computed: true, value: x.payoffDate ? formatDate(parseYMD(x.payoffDate)) : '' },
+        { label: 'Secured by', computed: true, value: secured },
         { label: 'Phone', value: d.phone },
         { label: 'Papers and statements', value: d.docs }
       ], blanks),
@@ -426,7 +429,7 @@ export function buildDoc(plan, opts = {}) {
     const owe = sum(owedRows);
     sections.push({
       id: 'glance', title: 'Everything at a glance',
-      intro: `Where everything is held${balances ? `, with approximate values as of ${asOfText}` : ''}. Details for each one follow in the next sections.`,
+      intro: `Where everything is held${balances ? `, with values as of ${asOfText}` : ''}. Details follow.`,
       blocks: [
         ...(balances ? [{ type: 'figures', items: [{ label: 'What we own', value: about(own) }, { label: 'What we owe', value: about(owe) }, { label: 'Net', value: about(own - owe) }] }] : []),
         { type: 'glance', groups: glanceGroups, showValues: balances }

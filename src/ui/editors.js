@@ -87,9 +87,20 @@ export function Num({ value, onInput, step = 'any', placeholder, min, usd }) {
   return html`<input type="text" inputmode="decimal" autocomplete="off" placeholder=${placeholder} ...${b} onKeyDown=${keys} />`;
 }
 
-export function Text({ value, onInput, placeholder, label }) {
+// `plain` keeps browsers and password managers from offering to fill the box; `list` is a <datalist> id.
+export function Text({ value, onInput, placeholder, label, list, plain }) {
   const b = useBuffered(value, onInput, t => t, 350);
-  return html`<input type="text" placeholder=${placeholder} aria-label=${label} ...${b} />`;
+  const quiet = plain ? { autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true' } : {};
+  return html`<input type="text" placeholder=${placeholder} aria-label=${label} list=${list} ...${quiet} ...${b} />`;
+}
+
+// A multi-line box that grows with its text, buffered like Text.
+export function TextArea({ value, onInput, placeholder, label, rows = 2, plain }) {
+  const b = useBuffered(value, onInput, t => t, 350);
+  const ref = useRef(null);
+  useEffect(() => { const el = ref.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } }, [b.value]);
+  const quiet = plain ? { autocomplete: 'off', 'data-1p-ignore': true, 'data-lpignore': 'true' } : {};
+  return html`<textarea ref=${ref} rows=${rows} placeholder=${placeholder} aria-label=${label} ...${quiet} ...${b} onKeyDown=${undefined} />`;
 }
 
 export function DateIn({ value, onInput }) {

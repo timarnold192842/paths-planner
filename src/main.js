@@ -7,6 +7,7 @@ import { loadFromQuery } from './ui/importer.js';
 import { Workspace } from './ui/workspace.js';
 import { Settings } from './ui/settings.js';
 import { CheckIn } from './ui/checkin.js';
+import { EmergencyPage } from './ui/emergency.js';
 import { Toasts } from './ui/toast.js';
 import { Icon } from './ui/icons.js';
 import { EditPanel } from './ui/editpanel.js';
@@ -24,7 +25,7 @@ function App() {
   useScrollAnchor();
   const plan = store.plan;
   const [page] = useRoute();
-  const home = page !== 'settings' && page !== 'checkin';
+  const home = page !== 'settings' && page !== 'checkin' && page !== 'emergency';
   // The list sits beside the chart on a wide screen and slides up as a drawer on a phone.
   const [listOpen, setListOpen] = useUI('listOpen', window.innerWidth > 860);
   const [editingRaw, setEditing] = useUI('editing', null);
@@ -65,10 +66,11 @@ function App() {
       <button class="btn sm icon ghost" title="Undo (⌘Z)" aria-label="Undo" disabled=${!store.canUndo()} onClick=${() => store.undo()}>${html`<${Icon} name="undo" />`}</button>
       <button class="btn sm icon ghost" title="Redo (⇧⌘Z)" aria-label="Redo" disabled=${!store.canRedo()} onClick=${() => store.redo()}>${html`<${Icon} name="redo" />`}</button>
       ${home ? html`<button type="button" class=${cls('btn sm', listOpen && 'pressed')} aria-pressed=${listOpen} title=${listOpen ? 'Hide the list to give the chart more room' : 'Show the list to edit amounts, dates and on/off'} onClick=${() => setListOpen(!listOpen)}><${Icon} name="panel" /><span class="hide-sm">${listOpen ? 'Hide list' : 'Show list'}</span></button>` : null}
+      <a class=${cls('btn sm icon ghost', page === 'emergency' && 'pressed')} href=${page === 'emergency' ? '#/' : '#/emergency'} title=${page === 'emergency' ? 'Close emergency summary' : 'Emergency summary'} aria-label=${page === 'emergency' ? 'Close emergency summary' : 'Emergency summary'}><${Icon} name="emergency" /></a>
       <a class=${cls('btn sm icon ghost', page === 'settings' && 'pressed')} href=${page === 'settings' ? '#/' : '#/settings'} title=${page === 'settings' ? 'Close settings' : 'Settings & data'} aria-label=${page === 'settings' ? 'Close settings' : 'Settings and data'}><${Icon} name="settings" /></a>
     </header>
     <div class="workspace">
-      <main class="page" id="main">${page === 'settings' ? html`<${Settings} />` : page === 'checkin' ? html`<${CheckIn} />`
+      <main class="page" id="main">${page === 'settings' ? html`<${Settings} />` : page === 'checkin' ? html`<${CheckIn} />` : page === 'emergency' ? html`<${EmergencyPage} />`
         : html`<${Workspace} editingId=${editing} onEdit=${edit} onOpenItem=${openItem} />`}</main>
       ${showList ? html`<${EditPanel} whatIfId=${editing} onDone=${() => setEditing(null)} open=${open} onOpen=${setOpen} onClose=${() => setListOpen(false)} />` : null}
     </div>

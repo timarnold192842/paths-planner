@@ -533,3 +533,140 @@ select.mini { width: auto; height: 24px; padding: 0 4px; font-size: 12px; }
   .ie-body input[type=text], .ie-body input[type=number], .ie-body input[type=date], .ie-body select { height: 32px; }
   .ie-body .seg button { padding: 4px 10px; }
 }
+
+/* ---------- Emergency summary: page ---------- */
+.em-edit-row { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-top: 1px solid var(--border); }
+.em-edit-row:first-of-type { border-top: 0; padding-top: 0; }
+.em-items { display: flex; flex-direction: column; margin: -16px -18px; }
+.em-item { border-bottom: 1px solid var(--border); }
+.em-item:last-child { border-bottom: 0; }
+.em-item.off { opacity: .6; }
+.em-item-head { display: flex; align-items: center; gap: 12px; padding: 10px 18px; cursor: pointer; }
+.em-item-head:hover { background: var(--surface-2); }
+.em-item-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.em-item-body { padding: 4px 18px 16px; background: var(--surface-2); border-top: 1px solid var(--border); padding-top: 14px; }
+.em-step { padding: 3px 0; align-items: flex-start; }
+.em-step input[type=checkbox] { margin-top: 3px; flex: none; }
+.em-missing a { color: inherit; font-weight: 600; }
+.em-hide-screen { display: none; }
+
+/* ---------- Emergency summary: the document (always light, US Letter) ---------- */
+@page { size: letter; margin: 0.7in 0.75in; }
+.em-doc {
+  --ink: #1b2430; --ink2: #566273; --hair: #d8dde5; --tint: #f5f1ea; --accent: #1f4f63; --urgent: #a8481f;
+  --serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--ink); color-scheme: light; font: 10.5pt/1.5 var(--font);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.em-doc a { color: var(--accent); }
+.em-doc h1, .em-doc h2, .em-doc h3, .em-doc h4 { font-family: var(--serif); color: var(--ink); margin: 0; font-weight: 700; break-after: avoid; }
+.em-doc :where(p) { margin: 0 0 8pt; max-width: 75ch; }
+.em-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 10pt; }
+.em-label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--ink2); }
+.em-sub { color: var(--ink2); font-size: 9.5pt; font-weight: 400; }
+.em-blank { display: block; border-bottom: 1px solid #9aa4b2; height: 1.5em; min-width: 8em; }
+.em-first { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 0 5px; white-space: nowrap; }
+
+.em-sheet { width: 8.5in; max-width: none; background: #fff; margin: 0 auto 18px; padding: 0.7in 0.75in; box-shadow: 0 1px 3px rgba(16, 24, 40, .18), 0 8px 24px rgba(16, 24, 40, .08); min-height: 11in; box-sizing: border-box; }
+@media screen { .em-sheet { zoom: var(--em-zoom, 1); } }
+.em-doc-wrap { padding: 4px 0 40px; overflow-x: hidden; }
+
+.em-cover { display: flex; flex-direction: column; }
+.em-band { margin-top: 1.2in; padding: 0.5in 0 0.4in; border-top: 6px solid var(--accent); border-bottom: 1px solid var(--hair); background: var(--tint); margin-left: -0.75in; margin-right: -0.75in; padding-left: 0.75in; padding-right: 0.75in; }
+.em-eyebrow { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .14em; color: var(--accent); font-weight: 700; margin-bottom: 10pt; }
+.em-cover h1 { font-size: 38pt; line-height: 1.1; letter-spacing: -.01em; }
+.em-by { font-size: 13pt; color: var(--ink2); margin: 14pt 0 0; font-family: var(--serif); }
+.em-cover-dates { display: flex; gap: 28pt; margin: 28pt 0 0; }
+.em-cover-dates dt { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--ink2); }
+.em-cover-dates dd { margin: 2pt 0 0; }
+.em-cover-foot { max-width: none; margin-top: auto; font-size: 9pt; color: var(--ink2); border-top: 1px solid var(--hair); padding-top: 8pt; }
+
+.em-contents h2, .em-back h2 { font-size: 24pt; margin-bottom: 14pt; }
+.em-contents ol { list-style: none; margin: 0; padding: 0; max-width: 5in; }
+.em-contents li { padding: 7pt 0; border-bottom: 1px solid var(--hair); font-size: 12pt; font-family: var(--serif); }
+.em-secno-s { display: inline-block; width: 28pt; color: var(--accent); font-weight: 700; }
+
+.em-letter { font-family: var(--serif); font-size: 12pt; line-height: 1.7; padding-left: 1.1in; padding-right: 1.1in; padding-top: 1.2in; }
+.em-letter p { max-width: none; margin-bottom: 14pt; }
+
+.em-sec-head { display: flex; gap: 16pt; align-items: flex-start; padding-bottom: 12pt; margin-bottom: 14pt; border-bottom: 2px solid var(--accent); break-after: avoid; }
+.em-secno { font: 700 44pt/1 var(--serif); color: var(--accent); min-width: 34pt; }
+.em-sec-head h2 { font-size: 24pt; line-height: 1.15; }
+.em-intro { color: var(--ink2); margin: 4pt 0 0; }
+.em-group { break-after: avoid; margin: 14pt 0 6pt; }
+.em-group h3 { font-size: 14pt; border-bottom: 1px solid var(--hair); padding-bottom: 3pt; }
+.em-group p { color: var(--ink2); font-size: 9.5pt; margin: 4pt 0 0; }
+.em-h3 { font-size: 14pt; margin: 4pt 0 6pt; }
+
+.em-card { border: 1px solid var(--hair); border-radius: 6px; margin: 0 0 10pt; break-inside: avoid; overflow: hidden; background: #fff; }
+.em-card-head { display: flex; justify-content: space-between; gap: 12pt; align-items: flex-start; padding: 8pt 10pt; border-bottom: 1px solid var(--hair); }
+.em-card h4 { font-size: 13pt; }
+.em-card-side { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 3pt; }
+.em-val { font-variant-numeric: tabular-nums; color: var(--ink2); font-size: 10pt; }
+.em-pill { font-size: 8pt; font-weight: 700; border: 1px solid currentColor; border-radius: 99px; padding: 0 7px; white-space: nowrap; }
+.em-pill.tone-deferred { color: #8a5a00; }
+.em-pill.tone-free { color: #1d6b45; }
+.em-pill.tone-gains { color: #44546a; }
+.em-pill.tone-grey { color: var(--ink2); }
+.em-fields { display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+.em-f { padding: 5pt 10pt; border-bottom: 1px solid var(--hair); break-inside: avoid; min-width: 0; overflow-wrap: anywhere; }
+.em-f:nth-child(odd) { border-right: 1px solid var(--hair); }
+.em-f dt { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--ink2); }
+.em-f dd { margin: 1pt 0 0; }
+.em-todo { margin: 8pt 10pt; padding: 2pt 0 2pt 8pt; border-left: 3px solid var(--accent); }
+.em-todo .em-label { display: block; color: var(--accent); }
+.em-linked, .em-card-table { margin: 6pt 10pt; font-size: 9.5pt; }
+.em-linked ul { margin: 2pt 0 0; padding-left: 16pt; }
+.em-good { margin: 6pt 10pt 8pt; font-size: 9pt; color: var(--ink2); max-width: none; }
+.em-good .em-label { display: block; }
+
+.em-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin: 4pt 0 10pt; }
+.em-tbl th { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .06em; color: var(--ink2); text-align: left; padding: 4pt 6pt; border-bottom: 1px solid var(--ink2); font-weight: 700; }
+.em-tbl td { padding: 5pt 6pt; border-bottom: 1px solid var(--hair); vertical-align: top; }
+.em-tbl tr { break-inside: avoid; }
+.em-tbl .r { text-align: right; white-space: nowrap; }
+.em-tbl .nw { white-space: nowrap; }
+.em-glance td { padding: 1.5pt 6pt; font-size: 9.5pt; }
+.em-glance .em-grp th { padding-top: 5pt; font-size: 9pt; color: var(--accent); border-bottom: 1px solid var(--hair); letter-spacing: .04em; }
+.em-glance .em-sub-row td { font-weight: 700; border-bottom: 1px solid var(--ink2); }
+.em-figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12pt; margin-bottom: 8pt; padding: 6pt 0; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+.em-fig { font: 700 16pt/1.2 var(--serif); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.em-auto { break-inside: avoid; margin-bottom: 8pt; }
+.em-auto h4 { font-size: 11pt; margin-top: 8pt; }
+.em-monthly { text-align: right; font-size: 9.5pt; color: var(--ink2); margin-top: -4pt; }
+
+.em-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6pt 24pt; }
+.em-check-group { break-inside: avoid; margin-bottom: 8pt; }
+.em-check-group h3 { font-size: 13pt; margin-bottom: 4pt; padding-bottom: 2pt; border-bottom: 1px solid var(--hair); }
+.em-check-group ul { list-style: none; margin: 0; padding: 0; }
+.em-check-group li { display: flex; gap: 8pt; padding: 3pt 0; break-inside: avoid; font-size: 10pt; line-height: 1.4; }
+.em-box { flex: none; width: 10pt; height: 10pt; border: 1.2px solid var(--ink); border-radius: 2px; margin-top: 2.5pt; }
+.em-dates { margin-top: 12pt; padding: 8pt 12pt; border-left: 4px solid var(--urgent); background: var(--tint); break-inside: avoid; }
+.em-dates h3 { font-size: 12pt; color: var(--urgent); margin-bottom: 4pt; }
+.em-dates ul { margin: 0; padding-left: 14pt; }
+.em-dates li { margin-bottom: 3pt; }
+.em-prose p { margin-bottom: 8pt; }
+.em-instr { margin: 8pt 0 0; }
+.em-instr > div { display: grid; grid-template-columns: 1.6in 1fr; gap: 10pt; padding: 5pt 0; border-bottom: 1px solid var(--hair); break-inside: avoid; }
+.em-instr dt { font-weight: 700; }
+.em-instr dd { margin: 0; }
+.em-terms > div { padding: 5pt 0; border-bottom: 1px solid var(--hair); display: grid; grid-template-columns: 1.7in 1fr; gap: 10pt; break-inside: avoid; }
+.em-terms dt { font-weight: 700; font-family: var(--serif); }
+.em-terms dd { margin: 0; }
+.em-terms { margin: 0; }
+.em-closing { margin-top: 18pt; color: var(--ink2); font-size: 9.5pt; }
+
+@media (max-width: 640px) { .em-item-head { flex-wrap: wrap; } }
+
+@media print {
+  body { background: #fff; }
+  .topbar, .em-ui, .toasts, .edit-panel { display: none !important; }
+  .shell, .workspace { display: block; min-height: 0; }
+  .page { padding: 0; max-width: none; margin: 0; }
+  .em-doc-wrap { display: block !important; padding: 0; overflow: visible; }
+  .em-sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; zoom: 1; break-before: page; }
+  .em-doc-wrap .em-sheet:first-child { break-before: auto; }
+  .em-cover { min-height: 9.4in; }
+  .em-band { margin-left: 0; margin-right: 0; padding-left: 0.2in; padding-right: 0.2in; }
+}

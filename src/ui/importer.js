@@ -4,6 +4,7 @@ import { upgradePlan, isLegacyPaths } from '../engine/migrate.js';
 import { SCHEMA } from '../engine/model.js';
 import { importLegacy, isLegacyForecast } from '../engine/legacy.js';
 import { todayYMD } from '../engine/dates.js';
+import { hasDetails, keepEmergency } from '../engine/emergency.js';
 import { toast } from './toast.js';
 import { navigate } from './nav.js';
 
@@ -12,10 +13,13 @@ import { navigate } from './nav.js';
 export function importPlanJSON(json, filename = 'plan.json') {
   if (json?.schema === SCHEMA || (isLegacyPaths(json) && !isLegacyForecast(json))) {
     if (!confirm(`Replace the current plan with "${json.name || filename}"? You can undo this.`)) return false;
-    const { plan, notes } = upgradePlan(json);
+    const keep = !!json.emergencyStripped || (!hasDetails(json.emergency) && hasDetails(store.plan.emergency));
+    const { plan, notes } = upgradePlan(keep ? keepEmergency(json, store.plan) : json);
+    delete plan.emergencyStripped;
     store.replace(plan);
     setUIValues({ notes: notes.length ? { title: 'This plan was upgraded to what-ifs', items: notes } : null, editing: null, openItem: null });
-    toast(notes.length ? 'Plan restored and upgraded to what-ifs.' : 'Plan restored.', 'ok');
+    const base = notes.length ? 'Plan restored and upgraded to what-ifs.' : 'Plan restored.';
+    toast(keep ? `${base} Your emergency details were kept.` : base, 'ok');
     return true;
   }
   if (isLegacyForecast(json)) {

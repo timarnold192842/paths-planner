@@ -260,6 +260,32 @@ decisions, not tax filing.
   a conflict shows "this plan changed on another device" with reload / keep-mine. The server
   keeps dated versions so any change can be rolled back. The app stays fully usable offline.
 
+### Emergency summary
+
+A printable household guide for a non-finance reader (spouse / family), at `#/emergency`.
+
+* **Data.** `plan.emergency` (no schema bump) holds what the plan lacks: cover text, a letter,
+  `access` (where the password manager, Emergency Kit and device passcodes are kept), `people`,
+  `items` (per account / debt id: institution, account number, website, username, password-manager
+  item name, owner, titling, beneficiaries, instructions…), `extras` (insurance, benefits, safes,
+  online accounts), `documents` and the first-steps checklist. Keyed by item id so exporting
+  without details is one reset, what-ifs cannot touch it and the engine never reads it.
+  `normalizeEmergency` drops details for items that no longer exist and keeps unknown fields.
+* **Hard rule.** No field exists for passwords, PINs, security answers or full SSNs.
+* **Document.** `buildDoc(plan, { mask, balances, blanks, today })` in `src/engine/emergency.js`
+  returns plain data (cover, numbered sections, blocks); empty sections are dropped and the rest
+  renumbered, with cross-references resolved to the final numbers. `src/ui/emergencydoc.js` is a
+  thin renderer. Values are "about" figures rounded to $100 as of `plan.asOf`; flows and debts in
+  a what-if (`madeFor`) or switched off are left out.
+* **Print.** Browser Print → Save as PDF; no library. The sheets are always light, US Letter, and
+  use rules and type rather than backgrounds, so they read with "Print backgrounds" off (Safari's
+  default). No running headers or CSS page numbers (Safari has neither); sections are numbered.
+* **Sharing.** `stripEmergency` (Settings → Export without emergency details) empties the block and
+  sets `emergencyStripped`; the importer then calls `keepEmergency` so details already in the
+  browser survive a fixed-and-returned shareable file. Not built: encryption at rest, PDF
+  passwords, scans, 1Password integration, review reminders, a separate executor edition,
+  state-specific legal text.
+
 ## 8. What else makes this a killer app (roadmap)
 
 1. **Actuals history chart** — plot past check-ins against what each plan predicted (check-ins themselves are done).

@@ -7,6 +7,7 @@ import { toast } from './toast.js';
 import { importPlanJSON } from './importer.js';
 import { FILING } from '../engine/payroll.js';
 import { navigate } from './nav.js';
+import { stripEmergency, hasDetails } from '../engine/emergency.js';
 
 export function Settings() {
   const plan = store.plan;
@@ -18,6 +19,7 @@ export function Settings() {
     o[keys[keys.length - 1]] = v;
   });
 
+  const fileBase = `paths-${plan.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${todayYMD()}`;
   const onFile = async e => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -77,13 +79,23 @@ export function Settings() {
     </div>
 
     <div class="card">
+      <div class="card-head"><h3>Emergency summary</h3></div>
+      <div class="card-pad row" style="justify-content:space-between">
+        <p class="small muted" style="margin:0;max-width:60ch">A printable guide for a spouse or family member: who holds each account, account numbers, beneficiaries, how to sign in (never passwords) and what to do first.</p>
+        <a class="btn" href="#/emergency">Open the emergency summary</a>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="card-head"><h3>Data</h3></div>
       <div class="card-pad stack" style="gap:12px">
         <p class="small muted" style="margin:0">Your plan is saved automatically in this browser. Export a backup to move it to another device. Syncing across devices through a server is planned next.</p>
         <div class="row">
-          <button class="btn" onClick=${() => downloadJSON(plan, `paths-${plan.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${todayYMD()}.json`)}>Export backup (JSON)</button>
+          <button class="btn" onClick=${() => downloadJSON(plan, `${fileBase}.json`)}>Export backup (JSON)</button>
+          <button class="btn" onClick=${() => downloadJSON(stripEmergency(plan), `${fileBase}-shareable.json`)}>Export without emergency details</button>
           <label class="btn">Import… <input type="file" accept=".json,application/json" class="sr-only" onChange=${onFile} /></label>
         </div>
+        <p class="small muted" style="margin:0">The backup includes everything, including the emergency details${hasDetails(plan.emergency) ? '' : ' (none entered yet)'}: keep it private. The “without emergency details” file leaves out account numbers, owners, beneficiaries and sign-in names, so it is the one to share for help or debugging. Importing it later keeps the details already in this browser.</p>
         <p class="small muted" style="margin:0">Import accepts a Paths backup (older ones are upgraded to what-ifs) or an export from the old <b>Forecast</b> app (accounts, loans, transactions, stock price targets, fees, groups, sale dates).</p>
         <div class="row">
           <button class="btn ghost" onClick=${() => { if (confirm('Replace your plan with the demo household? You can undo.')) { store.replace(demoPlan()); navigate(''); } }}>Load demo plan</button>
