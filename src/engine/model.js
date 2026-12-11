@@ -3,6 +3,7 @@
 // a named list of changes to those items; outlooks ("assumptions") are things you don't control.
 
 import { todayYMD } from './dates.js';
+import { normalizeEmergency } from './emergency.js';
 
 export const SCHEMA = 'paths/2';
 
@@ -92,6 +93,7 @@ export function normalizePlan(raw) {
   if (!p.settings.primaryCashId || !p.accounts.some(a => a.id === p.settings.primaryCashId)) {
     p.settings.primaryCashId = (p.accounts.find(a => a.kind === 'cash') || p.accounts[0] || {}).id || null;
   }
+  p.emergency = normalizeEmergency(raw?.emergency, p);
   return p;
 }
 

@@ -107,6 +107,58 @@ export function demoPlan() {
       { id: 'w-diversify', name: 'Sell 12% of ACME each quarter for 3 years', color: WHATIF_COLORS[5], on: false, changes: [{ id: 'acme-diversify', field: 'enabled', value: true }] },
       { id: 'w-spend', name: 'Spend $500 less a month', color: WHATIF_COLORS[6], on: false, changes: [{ id: 'spending', field: 'amount', value: 4200 }] }
     ],
+    emergency: demoEmergency(),
     updatedAt: new Date().toISOString()
+  };
+}
+
+// Invented details so the demo shows a full emergency summary.
+function demoEmergency() {
+  const owner = 'Alex';
+  const item = (institution, accountNumber, extra = {}) => ({ institution, accountNumber, website: extra.website ?? '', owner, titling: 'individual', ...extra });
+  return {
+    title: 'Family financial summary',
+    preparedBy: 'Alex',
+    preparedFor: 'Sam',
+    letter: "Sam,\n\nIf you are reading this, I'm sorry to leave you with it. Everything you need is in here, in the order you'll need it. Take it slowly. Nothing is urgent except keeping the bills paid.\n\nCall Jordan first; she knows where everything is.\n\nAlex",
+    wishes: 'Keep the house. Sell the individual ACME shares over a year or two and move the money into the index fund in the brokerage account.',
+    access: {
+      manager: '1Password', accountEmail: 'sam@family.example', emergencyKit: 'In the fireproof safe in the study, in the blue folder',
+      devices: 'Written on the card in the safe — the phone and laptop passcodes are on it', twoFactor: "Codes go to Alex's phone; backup codes are printed in the Emergency Kit",
+      email: 'alex@family.example', backupFile: 'paths-demo-household.json', notes: ''
+    },
+    people: [
+      { id: 'p-attorney', name: 'Jordan Reyes', role: 'Estate attorney', org: 'Reyes & Hart', phone: '555-0140', email: 'jordan@reyes-hart.example', note: 'Has the will. Call first.', first: true },
+      { id: 'p-cpa', name: 'Pat Lindqvist', role: 'CPA', org: 'Lindqvist Tax', phone: '555-0177', email: '', note: 'Final return and estimated payments.', first: false },
+      { id: 'p-hr', name: 'ACME HR benefits line', role: 'Employer HR', org: 'ACME', phone: '555-0121', email: '', note: 'Final pay, group life, stock grants.', first: true }
+    ],
+    items: {
+      checking: item('Northfield Bank', '0000 1234 5678', { website: 'northfield.example', username: 'alex.demo', vaultItem: 'Northfield Bank', titling: 'joint', owner: 'Alex & Sam', phone: '555-0100', instructions: 'Keep this open. Bills are paid from it.' }),
+      savings: item('Northfield Bank', '0000 2345 6789', { website: 'northfield.example', username: 'alex.demo', vaultItem: 'Northfield Bank', titling: 'joint', owner: 'Alex & Sam' }),
+      brokerage: item('Lakeside Investments', 'Z0000 4567', { website: 'lakeside.example', username: 'alexd', vaultItem: 'Lakeside', beneficiary: 'Sam 100%', contingent: 'the children equally', instructions: 'Move the ACME proceeds here and buy the total-market index fund.' }),
+      'acme-shares': item('ACME stock plan (Eastbridge Trust)', '0000 5678 9012', { website: 'eastbridge.example', vaultItem: 'ACME stock plan', phone: '555-0122' }),
+      '401k': item('Northfield Retirement', '0000 6789 0123', { website: 'northfieldretire.example', username: 'adem401', vaultItem: 'Northfield 401(k)', beneficiary: 'Sam 100%', contingent: 'the children equally', instructions: "Roll it into Sam's own IRA. Do not cash it out." }),
+      roth: item('Lakeside Investments', 'Z0000 7890', { website: 'lakeside.example', vaultItem: 'Lakeside', beneficiary: 'Sam 100%', contingent: 'the children equally' }),
+      hsa: item('Eastbridge Benefits', '0000 8901 2345', { website: 'eastbridge.example', vaultItem: 'HSA', beneficiary: 'Sam 100%' }),
+      'maya-529': item('State College Savings', '0000 9012 3456', { website: 'collegesavings.example', vaultItem: '529 plan', owner: 'Alex', successorOwner: 'Sam', instructions: 'Leave it alone until Maya starts college.' }),
+      home: { owner: 'Alex & Sam', titling: 'joint', docs: 'Deed is with the attorney; insurance papers in the safe', instructions: 'Keep the house. Keep paying the mortgage.' },
+      condo: { owner: 'Alex & Sam', titling: 'joint', docs: 'Deed and lease in the safe' },
+      car: { owner: 'Alex', titling: 'individual', docs: 'Title in the safe' },
+      'home-mortgage': item('Harbor Mortgage', '0000 3456 7890', { website: 'harbormortgage.example', username: 'sam.demo', vaultItem: 'Harbor Mortgage', owner: 'Alex & Sam', titling: 'joint', debtType: 'mortgage' }),
+      'condo-mortgage': item('Harbor Mortgage', '0000 4567 8901', { website: 'harbormortgage.example', vaultItem: 'Harbor Mortgage', owner: 'Alex & Sam', titling: 'joint' }),
+      'car-loan': item('Northfield Bank', '0000 5678 0123', { vaultItem: 'Northfield Bank', owner: 'Alex', titling: 'individual' })
+    },
+    extras: [
+      { id: 'x-life', category: 'insurance', name: 'Term life insurance', institution: 'Summit Life', accountNumber: 'SL-000-12345', owner: 'Alex', value: '$1,000,000', beneficiary: 'Sam', phone: '555-0160', website: 'summitlife.example', docs: 'Policy is in the safe', instructions: 'Call to start the claim. They will send forms.' },
+      { id: 'x-group', category: 'benefits', name: 'ACME group life', institution: 'ACME HR', owner: 'Alex', value: '2× salary', beneficiary: 'Sam', phone: '555-0121' },
+      { id: 'x-safe', category: 'storage', name: 'Fireproof safe (study)', docs: 'Combination is in the Emergency Kit', instructions: 'Has the will, deeds and the Emergency Kit.' },
+      { id: 'x-apple', category: 'digital', name: 'Apple ID legacy contact', value: 'Sam is the legacy contact for the family iCloud account.' }
+    ],
+    documents: [
+      { id: 'd-will', name: 'Will', location: 'With Jordan Reyes; copy in the safe', note: '' },
+      { id: 'd-poa', name: 'Powers of attorney', location: 'In the safe', note: '' },
+      { id: 'd-tax', name: 'Past tax returns', location: 'With Pat Lindqvist; PDFs in the "Taxes" folder on the shared drive', note: '' }
+    ],
+    checklist: { hidden: [], added: [] }
   };
 }
