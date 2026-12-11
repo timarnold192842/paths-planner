@@ -151,7 +151,9 @@ export function Chart({ series, dates, range, height = 300, refLines = [], syncK
     };
   }, [series, dates, range?.[0], range?.[1], height, JSON.stringify(refLines), syncKey, (view.right || []).join('|'), viewProp || viewKey ? (view.hidden || []).join('|') : '']);
 
-  return html`<div class="chart-wrap" ref=${host}></div>`;
+  // The plot is rebuilt on every change; holding the height stops the page from shrinking (and, in
+  // Safari, scrolling) while it is briefly empty.
+  return html`<div class="chart-wrap" ref=${host} style=${`min-height:${height + 12}px`}></div>`;
 }
 
 // Index range for the window from the run start.

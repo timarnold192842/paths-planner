@@ -11,6 +11,7 @@ import { Toasts } from './ui/toast.js';
 import { Icon } from './ui/icons.js';
 import { EditPanel } from './ui/editpanel.js';
 import { findWhatIf } from './engine/whatif.js';
+import { useScrollAnchor } from './ui/scrollanchor.js';
 
 function SaveStatus() {
   const s = store.saveState;
@@ -20,6 +21,7 @@ function SaveStatus() {
 
 function App() {
   useStore();
+  useScrollAnchor();
   const plan = store.plan;
   const [page] = useRoute();
   const home = page !== 'settings' && page !== 'checkin';
