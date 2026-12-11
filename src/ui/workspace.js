@@ -12,7 +12,7 @@ import { Breakdown, DriversView, yearly } from './breakdown.js';
 import { WhatIfCard } from './whatifs.js';
 import { AddLine, SeriesChips, customSeries } from './lines.js';
 
-export const RANGES = [[2, '2Y'], [5, '5Y'], [10, '10Y'], [30, '30Y']];
+export const RANGES = [[1, '1Y'], [2, '2Y'], [5, '5Y'], [10, '10Y'], [30, '30Y']];
 
 // Canvas can't read CSS variables, so resolve theme colors before handing them to the chart.
 export function cssColor(name, fallback) {

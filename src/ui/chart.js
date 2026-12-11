@@ -107,10 +107,11 @@ export function Chart({ series, dates, range, height = 300, refLines = [], syncK
       cursor: { sync: syncKey ? { key: syncKey } : undefined, points: { size: 7 } },
       legend: { live: true, markers: { stroke: (u, i) => (i > 0 ? all[i - 1]?.color : undefined) } },
       scales: { x: { time: true }, y: {}, r: {} },
+      padding: [10, anyRight ? 8 : 16, null, null],
       axes: [
         { stroke: axisColor, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid } },
         { scale: 'y', stroke: axisColor, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 64, values: (u, vals) => vals.map(v => compact(v)), label: yLabel },
-        ...(anyRight ? [{ scale: 'r', side: 1, stroke: rightOnly.length === 1 ? rightOnly[0].color : axisColor, grid: { show: false }, ticks: { stroke: grid }, size: 64, values: (u, vals) => vals.map(v => compact(v)) }] : [])
+        ...(anyRight ? [{ scale: 'r', side: 1, stroke: rightOnly.length === 1 ? rightOnly[0].color : axisColor, grid: { show: false }, ticks: { stroke: grid }, size: 82, values: (u, vals) => vals.map(v => compact(v)) }] : [])
       ],
       series: [
         { value: (u, v) => (v == null ? '' : new Date(v * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })) },
