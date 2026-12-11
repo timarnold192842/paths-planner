@@ -129,19 +129,8 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
     for (const d of plan.debts) { const e = effectiveItem(d, w); if (e.securedBy && e.enabled !== false) loans.set(e.securedBy, (loans.get(e.securedBy) || 0) + 1); }
     return { flows, loans };
   }, [plan, w]);
-  // Switched-on grants per stock account, and the shares or options still to vest.
-  const grantsBy = useMemo(() => {
-    const m = new Map();
-    for (const g of plan.grants) {
-      const e = effectiveItem(g, w);
-      if (e.enabled === false || !e.accountId) continue;
-      const cur = m.get(e.accountId) || { n: 0, left: 0 };
-      cur.n += 1;
-      cur.left += remainingVests(e, plan.asOf)?.shares || 0;
-      m.set(e.accountId, cur);
-    }
-    return m;
-  }, [plan, w]);
+  // Value of each stock account's grants: vested (shares + options at price − strike) and still to vest.
+  const grantsBy = useMemo(() => new Map(grantTotals(plan, plan.grants.map(g => effectiveItem(g, w))).filter(t => t.grants).map(t => [t.account.id, t])), [plan, w]);
   const shown = item => {
     const e = eff(item);
     if (q && !(e.name || e.type || '').toLowerCase().includes(q.toLowerCase())) return false;
@@ -278,7 +267,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
           tags: [
             a.id === cashId && { text: 'Primary cash', cls: 'blue', title: 'Pays anything not covered elsewhere; the only account that can go negative' },
             e.primaryResidence && { text: 'Home' },
-            grantsBy.get(a.id) && { text: `${plural(grantsBy.get(a.id).n, 'grant')}${grantsBy.get(a.id).left ? ` · ${compact(grantsBy.get(a.id).left)} to vest` : ''}`, cls: 'blue', title: 'Equity grants vesting into this account. Its balance is only what has vested already.' },
+            grantsBy.get(a.id) && { text: `${plural(grantsBy.get(a.id).grants, 'grant')} · ${money(grantsBy.get(a.id).vested)} vested · ${money(grantsBy.get(a.id).unvested)} to vest`, cls: 'blue', title: 'Shares plus vested options (price − strike), and what is still to vest, from the Grants tab. The balance above is only the shares you hold.' },
             tied.flows.get(a.id) && { text: `${plural(tied.flows.get(a.id), 'cash flow')} stop if sold`, title: 'Cash flows marked “stops when I sell” this asset' },
             tied.loans.get(a.id) && { text: `Secures ${plural(tied.loans.get(a.id), 'loan')}`, title: 'Paid off from the proceeds when this asset is sold' }
           ].filter(Boolean),

@@ -14,11 +14,23 @@ const TOTALS = [
   ['afterTax', 'After-tax net worth (nominal)']
 ];
 
+// A stock account's line includes the vested options of the ISO grants held in it, so it matches
+// what the broker shows (shares plus options at price − strike).
+const optionGrants = (plan, accountId) => (plan.grants || []).filter(g => g.type === 'iso' && g.accountId === accountId && g.enabled !== false);
+function accountValues(run, plan, id) {
+  const base = run.accounts[id];
+  const opts = optionGrants(plan, id).map(g => run.grants?.[g.id]).filter(Boolean);
+  if (!base || !opts.length) return base;
+  const out = Float64Array.from(base);
+  for (const v of opts) for (let i = 0; i < out.length; i++) out[i] += v[i];
+  return out;
+}
+
 export function lineOptions(plan) {
   const kinds = new Map();
   for (const a of plan.accounts) kinds.set(a.kind, (kinds.get(a.kind) || 0) + 1);
   return [
-    ...plan.accounts.map(a => ({ key: `acct:${a.id}`, label: a.name, sub: kindInfo(a.kind).label })),
+    ...plan.accounts.map(a => ({ key: `acct:${a.id}`, label: a.name, sub: `${kindInfo(a.kind).label}${optionGrants(plan, a.id).length ? ' · incl. vested options' : ''}` })),
     ...plan.debts.map(d => ({ key: `debt:${d.id}`, label: d.name, sub: Number(d.creditLimit) > 0 ? 'Credit line' : 'Loan / debt' })),
     ...[...kinds].filter(([, n]) => n > 1).map(([k]) => ({ key: `kind:${k}`, label: `All ${kindInfo(k).label}`, sub: 'Total by account type' })),
     ...TOTALS.map(([k, l, sub]) => ({ key: `total:${k}`, label: l, sub: sub || 'Plan total' }))
@@ -34,14 +46,14 @@ export function customSeries(run, plan, keys, lensId) {
   keys.forEach((key, n) => {
     const [type, id] = key.split(/:(.*)/s);
     let values = null;
-    if (type === 'acct') values = run.accounts[id];
+    if (type === 'acct') values = accountValues(run, plan, id);
     else if (type === 'debt') values = run.debts[id];
     else if (type === 'total') values = run.series[id];
     else if (type === 'kind') {
       const ids = plan.accounts.filter(a => a.kind === id).map(a => a.id).filter(x => run.accounts[x]);
       if (ids.length) {
         values = new Float64Array(run.N);
-        for (const x of ids) { const v = run.accounts[x]; for (let i = 0; i < run.N; i++) values[i] += v[i]; }
+        for (const x of ids) { const v = accountValues(run, plan, x); for (let i = 0; i < run.N; i++) values[i] += v[i]; }
       }
     }
     if (!values || !opts.has(key)) return;
