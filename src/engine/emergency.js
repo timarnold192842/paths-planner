@@ -106,6 +106,7 @@ export function keepEmergency(incoming, current) {
 export function maskNumber(n) {
   const s = String(n ?? '').trim();
   if (!s) return '';
+  if (/^[·•*x.\s-]*\d{4}$/i.test(s) && /[·•*x.]/i.test(s)) return `•••• ${s.slice(-4)}`; // already only the last four
   const clean = s.replace(/[\s-]+/g, '');
   if (clean.length < 8) return '••••';
   return `•••• ${clean.slice(-4)}`;

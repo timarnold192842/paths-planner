@@ -94,6 +94,34 @@ export function BankLine({ item, onUse }) {
   </span>`;
 }
 
+const titleCase = t => String(t || '').replace(/[_-]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+// Everything fetched from the bank for a linked item, read-only. `onUse(field, value)` adds "Use" buttons
+// that copy a value into an editable field elsewhere (the Emergency details).
+export function BankInfo({ item, onUse, current = {} }) {
+  useBank();
+  if (!item?.link) return null;
+  const b = bankFor(item);
+  if (!b) return html`<span class="small muted">Linked · bank details not loaded yet</span>`;
+  const lastFour = b.mask ? `···${b.mask}` : '';
+  const rows = [
+    ['Institution', b.institution, 'institution'],
+    ['Account', b.official && b.official !== b.name ? `${b.name} (${b.official})` : b.name],
+    ['Last four digits', lastFour, 'accountNumber'],
+    ['Type', [titleCase(b.type), titleCase(b.subtype)].filter(Boolean).join(' · ')],
+    ['Available', b.available != null && b.available !== b.current ? money(b.available, true) : ''],
+    ['Credit limit', b.limit ? money(b.limit, true) : ''],
+    ['Fetched', stamp(b.asOf)]
+  ].filter(r => r[1]);
+  return html`<div class="stack" style="gap:4px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2, var(--surface))">
+    <div class="small muted">From your bank (read-only)</div>
+    ${rows.map(([label, value, field]) => html`<div class="row small" style="justify-content:space-between;gap:8px">
+      <span><span class="muted">${label}:</span> ${value}</span>
+      ${onUse && field ? (current[field] === value ? html`<span class="badge pos">In use</span>` : html`<button class="btn sm ghost" type="button" onClick=${() => onUse(field, value)}>Use this</button>`) : null}
+    </div>`)}
+  </div>`;
+}
+
 // Plan accounts/debts that can take a bank balance (share accounts are priced in units, so they are left out).
 const targets = plan => [
   ...plan.accounts.filter(a => !a.unitId).map(a => ({ id: a.id, label: a.name, coll: 'accounts' })),

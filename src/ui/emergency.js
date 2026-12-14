@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { html, cls } from './h.js';
 import { store, useStore, useUI } from '../store.js';
 import { Field, Text, TextArea, Select } from './editors.js';
+import { BankInfo } from './bankui.js';
 import { EmergencyDoc } from './emergencydoc.js';
 import { kindInfo, newId } from '../engine/model.js';
 import { todayYMD, formatDate, parseYMD } from '../engine/dates.js';
@@ -78,10 +79,11 @@ function neededKeys(kind, isDebt) {
   return ['institution', 'accountNumber', 'vaultItem', 'owner', ...(BENEFICIARY_KINDS.includes(kind) ? ['beneficiary'] : []), ...(kind === 'education' ? ['successorOwner'] : [])];
 }
 
-function DetailFields({ get, set, kind, isDebt, guess, builtIn }) {
+function DetailFields({ get, set, kind, isDebt, guess, builtIn, item }) {
   const f = fieldsFor(kind, isDebt);
   const T = (label, k, extra = {}) => html`<${Field} label=${label} hint=${extra.hint}><${Text} plain value=${get(k)} list=${extra.list} placeholder=${extra.placeholder} onInput=${v => set(k, v)} /><//>`;
   return html`<div class="stack" style="gap:12px">
+    ${item?.link && f.sign ? html`<${BankInfo} item=${item} onUse=${(k, v) => set(k, v)} current=${{ institution: get('institution'), accountNumber: get('accountNumber') }} />` : null}
     <div class="form-grid">
       ${f.sign ? T(f.institution, 'institution', { list: 'em-institutions' }) : null}
       ${f.sign ? T(isDebt ? 'Account / loan number' : 'Account number', 'accountNumber') : null}
@@ -119,7 +121,7 @@ function ItemRows({ plan, coll, open, setOpen }) {
         <span onClick=${e => e.stopPropagation()} class="row" style="gap:6px"><span class="small muted">Include</span><${Switch} on=${!d.omit} label=${`Include ${item.name} in the document`} onChange=${on => set('omit', !on)} /></span>
         <span class="small muted">${isOpen ? '▾' : '▸'}</span>
       </div>
-      ${isOpen ? html`<div class="em-item-body"><${DetailFields} get=${k => d[k]} set=${set} kind=${item.kind} isDebt=${isDebt} guess=${isDebt ? guessDebtType(item, plan) : ''} builtIn=${isDebt ? '' : TAX_NOTES[item.kind]?.text || TAX_NOTES.other.text} /></div>` : null}
+      ${isOpen ? html`<div class="em-item-body"><${DetailFields} item=${item} get=${k => d[k]} set=${set} kind=${item.kind} isDebt=${isDebt} guess=${isDebt ? guessDebtType(item, plan) : ''} builtIn=${isDebt ? '' : TAX_NOTES[item.kind]?.text || TAX_NOTES.other.text} /></div>` : null}
     </div>`;
   });
 }

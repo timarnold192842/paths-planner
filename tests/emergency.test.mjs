@@ -87,6 +87,8 @@ test('stripEmergency removes every detail; keepEmergency restores them and ignor
 test('maskNumber and groupNumber', () => {
   assert.equal(maskNumber('0000-1234 5678'), '•••• 5678');
   assert.equal(maskNumber('123456'), '••••');
+  assert.equal(maskNumber('···1234'), '•••• 1234'); // last four copied from a linked bank
+  assert.equal(maskNumber('1234'), '••••');
   assert.equal(maskNumber(''), '');
   assert.equal(groupNumber('000012345678'), '0000 1234 5678');
   assert.equal(groupNumber('SL-000-12345'), 'SL-000-12345');

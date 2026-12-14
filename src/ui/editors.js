@@ -11,7 +11,7 @@ import { GRANT_TYPES, VEST_FREQUENCIES, remainingVests } from '../engine/grants.
 import { PAYMENT_RULES } from '../engine/simulate.js';
 import { payPreview, suggestedFedPct, ssWageBase, PAYROLL } from '../engine/payroll.js';
 import { parseYMD } from '../engine/dates.js';
-import { BankLine } from './bankui.js';
+import { BankLine, BankInfo } from './bankui.js';
 
 // ---------- generic fields ----------
 // Lets a number box know its label, so a "($)" label makes it a dollar amount.
@@ -277,7 +277,7 @@ function AccountForm({ plan, d, set }) {
     <${Field} label="Type" hint="Drives taxes and what counts as liquid"><${Select} value=${d.kind} onChange=${v => set('kind', v)} options=${ACCOUNT_KINDS.map(k => ({ value: k.id, label: k.label }))} /><//>
     <${Field} label="Held in"><${Select} value=${d.unitId} empty="US dollars" onChange=${v => set('unitId', v)} options=${plan.units.map(u => ({ value: u.id, label: `${u.name} shares` }))} /><//>
     <${Field} label=${unit ? `Balance (${unit.symbol} shares)` : 'Balance today ($)'} hint=${unit ? `≈ ${money((d.balance || 0) * unit.price)} at today's price. Vested shares only; unvested RSUs and options are grants` : null}><${Num} value=${d.balance} onInput=${v => set('balance', v)} /><//>
-    ${d.link && !unit ? html`<${Field} label="Bank balance" wide><${BankLine} item=${d} onUse=${v => set('balance', v)} /><//>` : null}
+    ${d.link && !unit ? html`<${Field} label="Bank balance" wide><div class="stack" style="gap:8px"><${BankLine} item=${d} onUse=${v => set('balance', v)} /><${BankInfo} item=${d} /></div><//>` : null}
     <${Field} label="Growth (%/yr)" hint=${unit ? 'Growth in share count (e.g. dividends reinvested). Price comes from the price model.' : 'Interest, returns or appreciation'}><${Num} value=${d.growth} onInput=${v => set('growth', v)} /><//>
     ${d.kind !== 'cash' && d.kind !== 'traditional' && d.kind !== 'other' ? html`<${Field} label="Cost basis ($)" hint=${d.unitId ? 'Total paid for the shares you hold (vest-day value for RSUs). Gains above this are taxed.' : 'What you paid / contributed, plus improvements. Gains above this are taxed.'}><${Num} value=${d.costBasis} placeholder="Defaults to today's value" onInput=${v => set('costBasis', v)} /><//>` : null}
     ${d.kind === 'property' ? html`<${Field} label=" "><label class="check"><input type="checkbox" checked=${!!d.primaryResidence} onChange=${e => set('primaryResidence', e.target.checked)} /> Primary residence (gain exclusion)</label><//>` : null}
@@ -295,7 +295,7 @@ function DebtForm({ plan, d, set }) {
       <${Field} label="Name" wide><${Text} value=${d.name} onInput=${v => set('name', v)} /><//>
       <${Field} label="Starts" hint="Leave empty for a debt you already have"><${DateIn} value=${d.start} onInput=${v => set('start', v)} /><//>
       ${!(future && toDebt && d.transferAll) ? html`<${Field} label=${future ? 'Amount borrowed ($)' : 'Balance today ($)'}><${Num} value=${d.balance} onInput=${v => set('balance', v)} /><//>` : null}
-      ${d.link ? html`<${Field} label="Bank balance" wide><${BankLine} item=${d} onUse=${v => set('balance', v)} /><//>` : null}
+      ${d.link ? html`<${Field} label="Bank balance" wide><div class="stack" style="gap:8px"><${BankLine} item=${d} onUse=${v => set('balance', v)} /><${BankInfo} item=${d} /></div><//>` : null}
       ${future ? html`
         <${Field} label="Money goes to" hint="An account, or another debt it pays off (balance transfer, refinance)">
           <${Select} value=${d.proceedsTo} empty="Nowhere (already spent)" onChange=${v => set('proceedsTo', v)} options=${[...accountOptions(plan), ...plan.debts.filter(x => x.id !== d.id).map(x => ({ value: x.id, label: `Pay off ${x.name}` }))]} />
