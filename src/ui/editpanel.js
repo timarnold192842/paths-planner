@@ -12,6 +12,7 @@ import { setField, addItem, removeItem, resetItem, effectiveItem, changesFor, en
 import { ItemEditor, blankItem, flowDirection } from './editors.js';
 import { useSortable, DragHandle, moveItem } from './sortable.js';
 import { OutlookSheet } from './outlook.js';
+import { linkTag, BankLine } from './bankui.js';
 import { describeChange } from './describe.js';
 import { parseMoney, formatMoneyInput } from './moneyinput.js';
 import { remainingVests, shareFlowCandidates, convertShareFlows, grantTotals } from '../engine/grants.js';
@@ -279,13 +280,15 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
           fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} usd=${!unit} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
           meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)} at ${money(unit.price, true)}` : ''}${e.costBasis != null && e.costBasis !== '' ? ` · basis ${compact(e.costBasis)}` : ''}${e.ownedFrom ? ` · from ${formatDate(e.ownedFrom)}` : ''}`,
           tags: [
+            linkTag(e),
             a.id === cashId && { text: 'Primary cash', cls: 'blue', title: 'Pays anything not covered elsewhere; the only account that can go negative' },
             e.primaryResidence && { text: 'Home' },
             grantsBy.get(a.id) && { text: `${plural(grantsBy.get(a.id).grants, 'grant')} · ${money(grantsBy.get(a.id).vested)} vested · ${money(grantsBy.get(a.id).unvested)} to vest`, cls: 'blue', title: 'Shares plus vested options (price − strike), and what is still to vest, from the Grants tab. The balance above is only the shares you hold.' },
             tied.flows.get(a.id) && { text: `${plural(tied.flows.get(a.id), 'cash flow')} stop if sold`, title: 'Cash flows marked “stops when I sell” this asset' },
             tied.loans.get(a.id) && { text: `Secures ${plural(tied.loans.get(a.id), 'loan')}`, title: 'Paid off from the proceeds when this asset is sold' }
           ].filter(Boolean),
-          extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('accounts', a.id, 'growth', v ?? 0)} /></label>`
+          extra: html`<label><span class="pm-l">Grows</span><${LiveNum} value=${e.growth} width=${70} suffix="%/yr" label="Growth per year" onCommit=${v => edit('accounts', a.id, 'growth', v ?? 0)} /></label>
+            ${e.link && !unit ? html`<${BankLine} item=${e} onUse=${v => edit('accounts', a.id, 'balance', v)} />` : null}`
         };
       })) : null}</div>`;
     }).filter(Boolean);
@@ -296,6 +299,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} usd onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
       meta: `${e.rate || 0}%${(e.rateSteps || []).length ? ` → ${e.rateSteps.map(x => `${x.rate}% from ${formatMonthYear(x.date)}`).join(', ')}` : ''} · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: `paid off over ${e.termMonths || '?'} months`, interestOnly: 'interest only', minimum: `minimum ${e.minPct ?? 1}% (at least ${money(e.payment)})` }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${e.start ? ` · starts ${formatDate(e.start)}` : ''}${e.proceedsTo ? ` · → ${name(e.proceedsTo)}` : ''}`,
       tags: [
+        linkTag(e),
         Number(e.creditLimit) > 0 && { text: `Credit line ${compact(e.creditLimit)}` },
         (plan.settings.safetyNet || []).includes(d.id) && { text: 'Safety net', cls: 'pos', title: 'Drawn automatically when cash would go negative' },
         e.securedBy && { text: `Secured by ${name(e.securedBy)}`, title: `Paid off from the proceeds when ${name(e.securedBy)} is sold` }
@@ -303,6 +307,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       extra: html`<label><span class="pm-l">Rate</span><${LiveNum} value=${e.rate} width=${70} suffix="%" label="Interest rate" onCommit=${v => edit('debts', d.id, 'rate', v ?? 0)} /></label>
         <label><span class="pm-l">Payment</span><${LiveNum} value=${e.payment} width=${84} label="Monthly payment" usd onCommit=${v => edit('debts', d.id, 'payment', v ?? 0)} /></label>
         <label><span class="pm-l">Pay off on</span><${LiveDate} value=${e.payoffDate} label="Payoff date" onCommit=${v => edit('debts', d.id, 'payoffDate', v)} /></label>
+        ${e.link ? html`<${BankLine} item=${e} onUse=${v => edit('debts', d.id, 'balance', v)} />` : null}
         ${e.start || e.proceedsTo ? html`<label><span class="pm-l">Starts</span><${LiveDate} value=${e.start} label="Start date" onCommit=${v => edit('debts', d.id, 'start', v)} /></label>` : null}`
     })));
   } else if (tab === 'grants') {

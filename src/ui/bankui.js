@@ -30,9 +30,10 @@ export function useBank() {
   const s = useSync();
   const [, setTick] = useState(0);
   useEffect(() => {
-    listeners.add(() => setTick(t => t + 1));
+    const fn = () => setTick(t => t + 1);
+    listeners.add(fn);
     if (s.status !== 'unavailable' && s.status !== 'signedout' && cache.accounts === null) loadBank();
-    return () => listeners.clear();
+    return () => listeners.delete(fn);
   }, [s.status]);
   return cache;
 }
@@ -67,6 +68,30 @@ export async function refreshBank() {
 export async function removeItem(itemId) {
   const res = await serverApi(`/api/bank/items/${itemId}`, { method: 'DELETE' });
   if (res.status === 200) setCache({ accounts: res.body.accounts });
+}
+
+export const bankFor = item => (cache.accounts || []).find(b => b.id === item?.link?.ref);
+const stamp = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+// "Linked" tag text and tooltip for a plan account or loan.
+export function linkTag(item) {
+  if (!item?.link) return null;
+  const b = bankFor(item);
+  return { text: 'Linked', cls: 'pos', title: b ? `Linked to ${b.institution} · ${b.name}${b.mask ? ` ···${b.mask}` : ''}` : 'Linked to a bank account' };
+}
+
+// Bank balance, when it was fetched, and a button to copy it into the plan's own balance.
+export function BankLine({ item, onUse }) {
+  useBank();
+  if (!item?.link) return null;
+  const b = bankFor(item);
+  if (!b || b.current == null) return html`<span class="small muted">Linked · bank balance not loaded yet</span>`;
+  const value = Math.round(b.current * 100) / 100;
+  const same = Math.abs((Number(item.balance) || 0) - value) < 0.005;
+  return html`<span class="small" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <span>Bank: <strong>${money(value, true)}</strong> · as of ${stamp(b.asOf)}</span>
+    ${same ? html`<span class="badge pos">Matches</span>` : html`<button class="btn sm" type="button" onClick=${() => onUse(value)}>Use as balance</button>`}
+  </span>`;
 }
 
 // Plan accounts/debts that can take a bank balance (share accounts are priced in units, so they are left out).
