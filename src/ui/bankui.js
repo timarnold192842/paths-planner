@@ -39,24 +39,45 @@ export function useBank() {
   return cache;
 }
 
-export async function connectBank(itemId) {
-  const lt = await serverApi('/api/bank/link-token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ itemId }) });
-  if (lt.status !== 200) throw new Error(lt.body?.error || 'Could not start the bank connection');
-  const Plaid = await loadPlaid();
+const LINK_KEY = 'paths.plaid.link';
+
+function openLink(Plaid, { token, itemId, receivedRedirectUri }) {
   return new Promise((resolve, reject) => {
     const handler = Plaid.create({
-      token: lt.body.linkToken,
+      token,
+      receivedRedirectUri,
       onSuccess: async (publicToken, meta) => {
+        try { localStorage.removeItem(LINK_KEY); } catch { /* ignore */ }
         if (itemId) { await refreshBank(); return resolve(); }
         const ex = await serverApi('/api/bank/exchange', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ publicToken, institution: meta.institution?.name }) });
         if (ex.status !== 200) return reject(new Error(ex.body?.error || 'Could not save the connection'));
         setCache({ accounts: ex.body.accounts });
+        if (ex.body.warning) toast(`Connected, but the first balance fetch said: ${ex.body.warning}`, 'err', 9000);
         resolve();
       },
-      onExit: () => resolve()
+      onExit: err => { try { localStorage.removeItem(LINK_KEY); } catch { /* ignore */ } err ? reject(new Error(err.display_message || err.error_message || 'The bank connection did not finish')) : resolve(); }
     });
     handler.open();
   });
+}
+
+export async function connectBank(itemId) {
+  const lt = await serverApi('/api/bank/link-token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ itemId }) });
+  if (lt.status !== 200) throw new Error(lt.body?.error || 'Could not start the bank connection');
+  // Kept so the page can pick the connection back up after an OAuth bank sends you back here.
+  try { localStorage.setItem(LINK_KEY, JSON.stringify({ token: lt.body.linkToken, itemId: itemId || null })); } catch { /* ignore */ }
+  return openLink(await loadPlaid(), { token: lt.body.linkToken, itemId });
+}
+
+// Back from an OAuth bank: reopen Link where it left off and finish saving the connection.
+export async function resumeOAuth() {
+  if (!/[?&]oauth_state_id=/.test(location.search)) return;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(LINK_KEY) || 'null'); } catch { /* ignore */ }
+  const returned = location.href;
+  history.replaceState(null, '', `${location.pathname}${location.hash}`);
+  if (!saved?.token) return toast('The bank sent you back, but the connection could not be resumed. Try Connect a bank again.', 'err', 9000);
+  try { await openLink(await loadPlaid(), { token: saved.token, itemId: saved.itemId, receivedRedirectUri: returned }); } catch (e) { toast(e.message, 'err', 9000); }
 }
 
 export async function refreshBank() {
@@ -178,6 +199,7 @@ export function startBank() {
   let last = 0;
   const load = () => { if (Date.now() - last > 60000 && ['synced', 'saving'].includes(sync.state.status)) { last = Date.now(); loadBank(); } };
   sync.subscribe(load);
+  if (['synced', 'saving'].includes(sync.state.status)) resumeOAuth();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
   load();
 }

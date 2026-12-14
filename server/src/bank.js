@@ -96,20 +96,29 @@ export async function handleBank(request, env, url) {
         delete req.products; delete req.optional_products;
         req.access_token = await unseal(env, item.token);
       }
-      return json({ linkToken: (await plaid(env, '/link/token/create', req)).link_token });
+      // OAuth banks (Fidelity, Schwab, Chase...) send you to their own site and back to this address.
+      // It must also be listed under Allowed redirect URIs in the Plaid dashboard; if it is not, retry without it.
+      const redirect = `${url.origin}/`;
+      try {
+        return json({ linkToken: (await plaid(env, '/link/token/create', { ...req, redirect_uri: redirect })).link_token, redirect: true });
+      } catch (e) {
+        if (!['INVALID_FIELD', 'INVALID_REQUEST'].includes(e.code)) throw e;
+        console.log('link token without redirect_uri:', e.message);
+        return json({ linkToken: (await plaid(env, '/link/token/create', req)).link_token, redirect: false });
+      }
     }
 
     if (path === '/api/bank/exchange' && request.method === 'POST') {
       const body = await request.json();
       if (typeof body.publicToken !== 'string') return json({ error: 'Bad request' }, 400);
       const ex = await plaid(env, '/item/public_token/exchange', { public_token: body.publicToken });
-      const bal = await plaid(env, '/accounts/balance/get', { access_token: ex.access_token });
       const institution = String(body.institution || 'Bank').slice(0, 80);
-      const item = { item_id: ex.item_id };
+      // Save the connection first so a slow or failing balance fetch cannot lose it.
       await env.DB.prepare('INSERT INTO bank_item (item_id, institution, token, created_at, needs_login) VALUES (?,?,?,?,0) ON CONFLICT(item_id) DO UPDATE SET token=excluded.token, needs_login=0')
         .bind(ex.item_id, institution, await seal(env, ex.access_token), Date.now()).run();
-      await saveAccounts(env, ownerAccounts(item, bal.accounts));
-      return json({ accounts: await listAccounts(env) });
+      const err = await refreshItem(env, { item_id: ex.item_id, token: await seal(env, ex.access_token) });
+      if (err) console.log('first balance fetch failed:', institution, err);
+      return json({ accounts: await listAccounts(env), warning: err || undefined });
     }
 
     if (path === '/api/bank/refresh' && request.method === 'POST') {
@@ -125,6 +134,7 @@ export async function handleBank(request, env, url) {
       return json({ accounts: await listAccounts(env) });
     }
   } catch (e) {
+    console.log('bank error', path, e.code, e.message);
     return json({ error: e.message || 'Bank error', code: e.code }, e.status || 500);
   }
   return json({ error: 'Not found' }, 404);
