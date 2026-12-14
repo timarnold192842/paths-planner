@@ -75,3 +75,15 @@ node --test tests/*.test.mjs     # engine tests (Node 20+)
 exists next to this repo (or `LEGACY_FORECAST_DIR` points at it); otherwise it is skipped.
 
 GitHub Pages serves the repository root from `main`.
+
+## Sync server (optional)
+
+`server/` is a Cloudflare Worker + D1 database that serves the app and keeps one copy of the plan so every
+device sees the same changes. The static GitHub Pages copy needs none of this and stays browser-only.
+
+- Sign-in is a single passphrase held as a Worker secret (`APP_PASSPHRASE`, `SESSION_SECRET`); nothing secret is in the repo.
+- The plan is saved with a revision number; a save from a stale copy is refused and the app asks which copy to keep.
+  Earlier versions are listed under Settings → Sync between devices.
+- Deploy: `node scripts/stage-server.mjs`, then `cd server && npx wrangler deploy`
+  (first time only: `npx wrangler d1 execute paths --remote --file=schema.sql`).
+- Local run: put `APP_PASSPHRASE` and `SESSION_SECRET` in `server/.dev.vars` (git-ignored), then `npx wrangler dev`.

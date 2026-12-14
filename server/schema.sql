@@ -1,0 +1,17 @@
+CREATE TABLE IF NOT EXISTS plan (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  rev INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  device TEXT
+);
+CREATE TABLE IF NOT EXISTS plan_history (
+  rev INTEGER PRIMARY KEY,
+  body TEXT NOT NULL,
+  saved_at TEXT NOT NULL,
+  device TEXT
+);
+CREATE TABLE IF NOT EXISTS login_fail (
+  at INTEGER NOT NULL,
+  ip TEXT
+);

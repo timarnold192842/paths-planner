@@ -8,6 +8,7 @@ import { importPlanJSON } from './importer.js';
 import { FILING } from '../engine/payroll.js';
 import { navigate } from './nav.js';
 import { stripEmergency, hasDetails } from '../engine/emergency.js';
+import { SyncCard } from './syncui.js';
 
 export function Settings() {
   const plan = store.plan;
@@ -78,6 +79,8 @@ export function Settings() {
       </div>
     </div>
 
+    <${SyncCard} />
+
     <div class="card">
       <div class="card-head"><h3>Emergency summary</h3></div>
       <div class="card-pad row" style="justify-content:space-between">
@@ -89,7 +92,7 @@ export function Settings() {
     <div class="card">
       <div class="card-head"><h3>Data</h3></div>
       <div class="card-pad stack" style="gap:12px">
-        <p class="small muted" style="margin:0">Your plan is saved automatically in this browser. Export a backup to move it to another device. Syncing across devices through a server is planned next.</p>
+        <p class="small muted" style="margin:0">Your plan is saved automatically in this browser. Export a backup to move it to another device.</p>
         <div class="row">
           <button class="btn" onClick=${() => downloadJSON(plan, `${fileBase}.json`)}>Export backup (JSON)</button>
           <button class="btn" onClick=${() => downloadJSON(stripEmergency(plan), `${fileBase}-shareable.json`)}>Export without emergency details</button>

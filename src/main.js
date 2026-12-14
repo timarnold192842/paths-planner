@@ -13,6 +13,8 @@ import { Icon } from './ui/icons.js';
 import { EditPanel } from './ui/editpanel.js';
 import { findWhatIf } from './engine/whatif.js';
 import { useScrollAnchor } from './ui/scrollanchor.js';
+import { SyncChip, ConflictBar } from './ui/syncui.js';
+import { startSync } from './sync.js';
 
 function SaveStatus() {
   const s = store.saveState;
@@ -63,6 +65,7 @@ function App() {
       <h1>${plan.name}</h1>
       <div class="spacer"></div>
       <${SaveStatus} />
+      <${SyncChip} />
       <button class="btn sm icon ghost" title="Undo (⌘Z)" aria-label="Undo" disabled=${!store.canUndo()} onClick=${() => store.undo()}>${html`<${Icon} name="undo" />`}</button>
       <button class="btn sm icon ghost" title="Redo (⇧⌘Z)" aria-label="Redo" disabled=${!store.canRedo()} onClick=${() => store.redo()}>${html`<${Icon} name="redo" />`}</button>
       ${home ? html`<button type="button" class=${cls('btn sm', listOpen && 'pressed')} aria-pressed=${listOpen} title=${listOpen ? 'Hide the list to give the chart more room' : 'Show the list to edit amounts, dates and on/off'} onClick=${() => setListOpen(!listOpen)}><${Icon} name="panel" /><span class="hide-sm">${listOpen ? 'Hide list' : 'Show list'}</span></button>` : null}
@@ -74,9 +77,11 @@ function App() {
         : html`<${Workspace} editingId=${editing} onEdit=${edit} onOpenItem=${openItem} />`}</main>
       ${showList ? html`<${EditPanel} whatIfId=${editing} onDone=${() => setEditing(null)} open=${open} onOpen=${setOpen} onClose=${() => setListOpen(false)} />` : null}
     </div>
+    <${ConflictBar} />
     <${Toasts} />
   </div>`;
 }
 
 render(html`<${App} />`, document.getElementById('app'));
 loadFromQuery();
+startSync();

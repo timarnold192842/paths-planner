@@ -4,3 +4,8 @@ node_modules/
 forecast-export*.json
 paths-*.json
 local/
+
+server/public/
+server/.wrangler/
+server/.dev.vars
+.wrangler/
