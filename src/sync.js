@@ -34,6 +34,8 @@ async function api(path, opts = {}) {
   return { status: res.status, body };
 }
 
+export const serverApi = (path, opts) => api(path, opts);
+
 function applyRemote(remote) {
   applying = true;
   try { store.replace(remote.plan, { skipHistory: true }); } finally { applying = false; }

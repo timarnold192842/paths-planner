@@ -10,6 +10,7 @@ import { rebaseline } from '../engine/rebaseline.js';
 import { enabledBy } from '../engine/whatif.js';
 import { navigate } from './nav.js';
 import { toast } from './toast.js';
+import { useBank, linkedBalances, refreshBank, cacheAccounts } from './bankui.js';
 
 export function CheckIn() {
   const plan = store.plan;
@@ -31,6 +32,15 @@ export function CheckIn() {
     return out;
   }, [r, i]);
 
+  const bank = useBank();
+  const linked = linkedBalances(plan, bank.accounts);
+  const hasLinks = Object.keys(linked).length > 0;
+  const fillFromBanks = async () => {
+    try { await refreshBank(); } catch (e) { toast(e.message, 'err'); return; }
+    const fresh = linkedBalances(store.plan, cacheAccounts());
+    setActual(a => ({ ...a, ...fresh }));
+    toast(`Filled ${Object.keys(fresh).length} balance(s) from your banks. Review them, then update.`);
+  };
   const [actual, setActual] = useState({});
   const [shift, setShift] = useState(true);
   const val = id => (actual[id] ?? Math.round((expected[id] ?? 0) * 100) / 100);
@@ -82,7 +92,7 @@ export function CheckIn() {
         <h2>Check in</h2>
         <p>Enter today's real balances. Paths re-baselines the plan to today and keeps a record of how you're tracking against what it expected. Last updated ${formatDate(plan.asOf)}${days > 0 ? ` (${days} days ago)` : ''}.</p>
       </div>
-      <div class="row"><button class="btn" onClick=${() => navigate('')}>Cancel</button><button class="btn primary" onClick=${apply}>Update to today</button></div>
+      <div class="row">${hasLinks ? html`<button class="btn" onClick=${fillFromBanks}>Fill from linked banks</button>` : null}<button class="btn" onClick=${() => navigate('')}>Cancel</button><button class="btn primary" onClick=${apply}>Update to today</button></div>
     </div>
     <div class="kpis">
       <div class="card kpi"><div class="label">Plan expected today</div><div class="value">${compact(plannedNW)}</div><div class="sub">Net worth · your plan as it is</div></div>

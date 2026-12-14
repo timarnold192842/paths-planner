@@ -1,0 +1,133 @@
+import { useEffect, useState } from 'preact/hooks';
+import { html, money } from './h.js';
+import { store } from '../store.js';
+import { sync, useSync, serverApi } from '../sync.js';
+import { toast } from './toast.js';
+
+const PLAID_SRC = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
+const loadPlaid = () => new Promise((resolve, reject) => {
+  if (window.Plaid) return resolve(window.Plaid);
+  const s = document.createElement('script');
+  s.src = PLAID_SRC;
+  s.onload = () => resolve(window.Plaid);
+  s.onerror = () => reject(new Error('Could not load Plaid'));
+  document.head.appendChild(s);
+});
+
+let cache = { accounts: null, env: 'sandbox' };
+const listeners = new Set();
+const setCache = patch => { cache = { ...cache, ...patch }; for (const fn of listeners) fn(); };
+
+export const cacheAccounts = () => cache.accounts;
+
+export const cacheAccounts = () => cache.accounts;
+
+export async function loadBank() {
+  const res = await serverApi('/api/bank/accounts');
+  if (res.status === 200) setCache({ accounts: res.body.accounts, env: res.body.env });
+  return cache.accounts;
+}
+
+export function useBank() {
+  const s = useSync();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    listeners.add(() => setTick(t => t + 1));
+    if (s.status !== 'unavailable' && s.status !== 'signedout' && cache.accounts === null) loadBank();
+    return () => listeners.clear();
+  }, [s.status]);
+  return cache;
+}
+
+export async function connectBank(itemId) {
+  const lt = await serverApi('/api/bank/link-token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ itemId }) });
+  if (lt.status !== 200) throw new Error(lt.body?.error || 'Could not start the bank connection');
+  const Plaid = await loadPlaid();
+  return new Promise((resolve, reject) => {
+    const handler = Plaid.create({
+      token: lt.body.linkToken,
+      onSuccess: async (publicToken, meta) => {
+        if (itemId) { await refreshBank(); return resolve(); }
+        const ex = await serverApi('/api/bank/exchange', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ publicToken, institution: meta.institution?.name }) });
+        if (ex.status !== 200) return reject(new Error(ex.body?.error || 'Could not save the connection'));
+        setCache({ accounts: ex.body.accounts });
+        resolve();
+      },
+      onExit: () => resolve()
+    });
+    handler.open();
+  });
+}
+
+export async function refreshBank() {
+  const res = await serverApi('/api/bank/refresh', { method: 'POST' });
+  if (res.status !== 200) throw new Error(res.body?.error || 'Could not refresh');
+  setCache({ accounts: res.body.accounts });
+  return res.body.errors || {};
+}
+
+export async function removeItem(itemId) {
+  const res = await serverApi(`/api/bank/items/${itemId}`, { method: 'DELETE' });
+  if (res.status === 200) setCache({ accounts: res.body.accounts });
+}
+
+// Plan accounts/debts that can take a bank balance (share accounts are priced in units, so they are left out).
+const targets = plan => [
+  ...plan.accounts.filter(a => !a.unitId).map(a => ({ id: a.id, label: a.name, coll: 'accounts' })),
+  ...plan.debts.map(d => ({ id: d.id, label: `${d.name} (loan)`, coll: 'debts' }))
+];
+const linkedTo = (plan, bankId) => [...plan.accounts, ...plan.debts].find(x => x.link?.ref === bankId)?.id || '';
+
+function setLink(bankId, itemId) {
+  store.update(p => {
+    for (const x of [...p.accounts, ...p.debts]) if (x.link?.ref === bankId) delete x.link;
+    const t = [...p.accounts, ...p.debts].find(x => x.id === itemId);
+    if (t) t.link = { ref: bankId };
+  });
+}
+
+// Linked balances as plan values: loans and cards are positive amounts owed.
+export function linkedBalances(plan, accounts) {
+  const out = {};
+  for (const bank of accounts || []) {
+    const item = [...plan.accounts, ...plan.debts].find(x => x.link?.ref === bank.id);
+    if (item && bank.current != null) out[item.id] = Math.round(bank.current * 100) / 100;
+  }
+  return out;
+}
+
+export function BankCard() {
+  const s = useSync();
+  const bank = useBank();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  if (s.status === 'unavailable' || s.status === 'signedout') return null;
+  const plan = store.plan;
+  const run = async fn => { setBusy(true); setMsg(''); try { await fn(); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
+  const groups = {};
+  for (const a of bank.accounts || []) (groups[a.institution] ||= { item: a.item, needsLogin: a.needsLogin, list: [] }).list.push(a);
+  return html`<div class="card">
+    <div class="card-head"><h3>Linked banks</h3>${bank.env === 'sandbox' ? html`<span class="badge warn">Test mode — fake banks</span>` : null}</div>
+    <div class="card-pad stack" style="gap:12px">
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn sm primary" disabled=${busy} onClick=${() => run(() => connectBank())}>Connect a bank</button>
+        ${bank.accounts?.length ? html`<button class="btn sm" disabled=${busy} onClick=${() => run(async () => { const errs = await refreshBank(); const n = Object.keys(errs).length; toast(n ? `${n} bank(s) need attention` : 'Balances refreshed'); })}>Refresh balances</button>` : null}
+        ${msg ? html`<span class="small" style="color:var(--neg)">${msg}</span>` : null}
+      </div>
+      ${Object.entries(groups).map(([inst, g]) => html`<div class="stack" style="gap:6px">
+        <div class="row" style="justify-content:space-between"><strong>${inst}</strong>
+          <span class="row" style="gap:6px">${g.needsLogin ? html`<button class="btn sm" onClick=${() => run(() => connectBank(g.item))}>Sign in again</button>` : null}
+          <button class="btn sm ghost" onClick=${() => { if (confirm(`Disconnect ${inst}?`)) run(() => removeItem(g.item)); }}>Disconnect</button></span></div>
+        ${g.list.map(a => html`<div class="row small" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <span>${a.name}${a.mask ? ` ···${a.mask}` : ''} · ${a.current == null ? '—' : money(a.current)}</span>
+          <select aria-label=${`Plan item for ${a.name}`} value=${linkedTo(plan, a.id)} onChange=${e => setLink(a.id, e.target.value)}>
+            <option value="">Not used in the plan</option>
+            ${targets(plan).map(t => html`<option value=${t.id}>${t.label}</option>`)}
+          </select>
+        </div>`)}
+      </div>`)}
+      ${bank.accounts && !bank.accounts.length ? html`<span class="small muted">No banks connected yet.</span>` : null}
+      <span class="small muted">Balances never change your plan by themselves — use a check-in to review and apply them.</span>
+    </div>
+  </div>`;
+}

@@ -2,6 +2,12 @@ name = "paths"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
+[vars]
+PLAID_ENV = "production"
+
+[triggers]
+crons = ["0 12 * * *"]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"

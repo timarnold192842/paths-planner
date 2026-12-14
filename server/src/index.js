@@ -1,6 +1,8 @@
 // Paths sync server: one Cloudflare Worker + D1. Serves the app (static assets) and /api.
 // Secrets (wrangler secret put): APP_PASSPHRASE, SESSION_SECRET.
 
+import { handleBank, refreshAll } from './bank.js';
+
 const MAX_BODY = 5 * 1024 * 1024;
 const KEEP_REVISIONS = 50;
 const SESSION_DAYS = 90;
@@ -100,11 +102,15 @@ export default {
     const auth = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
     if (!(await checkToken(env, auth))) return json({ error: 'Sign in required' }, 401);
     if (url.pathname === '/api/ping') return json({ ok: true });
+    if (url.pathname.startsWith('/api/bank/')) return handleBank(request, env, url);
     if (url.pathname === '/api/plan' && request.method === 'GET') return getPlan(env);
     if (url.pathname === '/api/plan' && request.method === 'PUT') return putPlan(request, env);
     if (url.pathname === '/api/plan/history') return history(env);
     const m = url.pathname.match(/^\/api\/plan\/history\/(\d+)$/);
     if (m) return revision(env, Number(m[1]));
     return json({ error: 'Not found' }, 404);
-  }
+  },
+
+  // Daily refresh of linked balances, so the app opens with recent numbers.
+  async scheduled(event, env, ctx) { ctx.waitUntil(refreshAll(env)); }
 };

@@ -90,6 +90,7 @@ export function stripEmergency(plan) {
   const out = JSON.parse(JSON.stringify(plan));
   out.emergency = emptyEmergency();
   out.emergencyStripped = true;
+  for (const item of [...(out.accounts || []), ...(out.debts || [])]) delete item.link; // bank-account ids
   return out;
 }
 

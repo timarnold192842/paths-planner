@@ -9,6 +9,7 @@ import { FILING } from '../engine/payroll.js';
 import { navigate } from './nav.js';
 import { stripEmergency, hasDetails } from '../engine/emergency.js';
 import { SyncCard } from './syncui.js';
+import { BankCard } from './bankui.js';
 
 export function Settings() {
   const plan = store.plan;
@@ -80,6 +81,7 @@ export function Settings() {
     </div>
 
     <${SyncCard} />
+    <${BankCard} />
 
     <div class="card">
       <div class="card-head"><h3>Emergency summary</h3></div>
