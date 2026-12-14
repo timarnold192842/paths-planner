@@ -20,8 +20,6 @@ const setCache = patch => { cache = { ...cache, ...patch }; for (const fn of lis
 
 export const cacheAccounts = () => cache.accounts;
 
-export const cacheAccounts = () => cache.accounts;
-
 export async function loadBank() {
   const res = await serverApi('/api/bank/accounts');
   if (res.status === 200) setCache({ accounts: res.body.accounts, env: res.body.env });
