@@ -28,3 +28,4 @@ CREATE TABLE IF NOT EXISTS bank_account (
   name TEXT, official TEXT, mask TEXT, type TEXT, subtype TEXT,
   current REAL, available REAL, credit_limit REAL, currency TEXT, as_of INTEGER
 );
+CREATE TABLE IF NOT EXISTS bank_log (at INTEGER NOT NULL, event TEXT NOT NULL, detail TEXT);

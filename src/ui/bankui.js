@@ -41,21 +41,31 @@ export function useBank() {
 
 const LINK_KEY = 'paths.plaid.link';
 
+// Breadcrumbs of the connection steps, kept on the server so a failed connection can be diagnosed.
+const blog = (event, detail) => { serverApi('/api/bank/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event, detail }) }).catch(() => {}); };
+
 function openLink(Plaid, { token, itemId, receivedRedirectUri }) {
   return new Promise((resolve, reject) => {
     const handler = Plaid.create({
       token,
       receivedRedirectUri,
+      onEvent: (name, meta) => blog('link-event', `${name} ${meta?.institution_name || ''} ${meta?.error_code || ''} ${meta?.view_name || ''}`),
       onSuccess: async (publicToken, meta) => {
+        blog('onSuccess', meta?.institution?.name);
         try { localStorage.removeItem(LINK_KEY); } catch { /* ignore */ }
         if (itemId) { await refreshBank(); return resolve(); }
         const ex = await serverApi('/api/bank/exchange', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ publicToken, institution: meta.institution?.name }) });
         if (ex.status !== 200) return reject(new Error(ex.body?.error || 'Could not save the connection'));
         setCache({ accounts: ex.body.accounts });
-        if (ex.body.warning) toast(`Connected, but the first balance fetch said: ${ex.body.warning}`, 'err', 9000);
+        toast(`Connected ${meta.institution?.name || 'your bank'}. Fetching balances — some banks take up to a minute…`, 'ok', 12000);
+        const got = await serverApi(`/api/bank/items/${ex.body.itemId}/refresh`, { method: 'POST' });
+        if (got.status === 200) setCache({ accounts: got.body.accounts });
+        if (got.body?.error) return reject(new Error(`Connected, but the balances could not be fetched: ${got.body.error}`));
+        toast('Balances are in', 'ok');
         resolve();
       },
-      onExit: err => { try { localStorage.removeItem(LINK_KEY); } catch { /* ignore */ } err ? reject(new Error(err.display_message || err.error_message || 'The bank connection did not finish')) : resolve(); }
+      onExit: (err, meta) => {
+        blog('onExit', `${err ? `${err.error_code} ${err.error_message}` : 'no error'} status=${meta?.status || ''}`); try { localStorage.removeItem(LINK_KEY); } catch { /* ignore */ } err ? reject(new Error(err.display_message || err.error_message || 'The bank connection did not finish')) : resolve(); }
     });
     handler.open();
   });
@@ -75,6 +85,7 @@ export async function resumeOAuth() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(LINK_KEY) || 'null'); } catch { /* ignore */ }
   const returned = location.href;
+  blog('oauth-return', location.search.slice(0, 60));
   history.replaceState(null, '', `${location.pathname}${location.hash}`);
   if (!saved?.token) return toast('The bank sent you back, but the connection could not be resumed. Try Connect a bank again.', 'err', 9000);
   try { await openLink(await loadPlaid(), { token: saved.token, itemId: saved.itemId, receivedRedirectUri: returned }); } catch (e) { toast(e.message, 'err', 9000); }
