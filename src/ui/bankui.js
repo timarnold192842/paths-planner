@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { html, money } from './h.js';
 import { store } from '../store.js';
 import { sync, useSync, serverApi } from '../sync.js';
+import { emptyDetails } from '../engine/emergency.js';
 import { toast } from './toast.js';
 
 const PLAID_SRC = 'https://cdn.plaid.com/link/v2/stable/link-initialize.js';
@@ -16,7 +17,7 @@ const loadPlaid = () => new Promise((resolve, reject) => {
 
 let cache = { accounts: null, env: 'sandbox' };
 const listeners = new Set();
-const setCache = patch => { cache = { ...cache, ...patch }; for (const fn of listeners) fn(); };
+const setCache = patch => { cache = { ...cache, ...patch }; for (const fn of listeners) fn(); applyAuto(); };
 
 export const cacheAccounts = () => cache.accounts;
 
@@ -85,12 +86,15 @@ export function BankLine({ item, onUse }) {
   useBank();
   if (!item?.link) return null;
   const b = bankFor(item);
+  const auto = !!item.link.auto;
+  const toggle = html`<label class="check small"><input type="checkbox" checked=${auto} onChange=${e => setAutoBalance(item.id, e.target.checked)} /> Always use the bank balance</label>`;
   if (!b || b.current == null) return html`<span class="small muted">Linked · bank balance not loaded yet</span>`;
   const value = Math.round(b.current * 100) / 100;
   const same = Math.abs((Number(item.balance) || 0) - value) < 0.005;
   return html`<span class="small" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
     <span>Bank: <strong>${money(value, true)}</strong> · as of ${stamp(b.asOf)}</span>
-    ${same ? html`<span class="badge pos">Matches</span>` : html`<button class="btn sm" type="button" onClick=${() => onUse(value)}>Use as balance</button>`}
+    ${same ? html`<span class="badge pos">Matches</span>` : auto ? html`<span class="badge warn">Updating…</span>` : html`<button class="btn sm" type="button" onClick=${() => onUse(value)}>Use as balance</button>`}
+    ${toggle}
   </span>`;
 }
 
@@ -98,7 +102,7 @@ const titleCase = t => String(t || '').replace(/[_-]/g, ' ').replace(/\b\w/g, c 
 
 // Everything fetched from the bank for a linked item, read-only. `onUse(field, value)` adds "Use" buttons
 // that copy a value into an editable field elsewhere (the Emergency details).
-export function BankInfo({ item, onUse, current = {} }) {
+export function BankInfo({ item, onUse, current = {}, auto, onAuto }) {
   useBank();
   if (!item?.link) return null;
   const b = bankFor(item);
@@ -117,9 +121,65 @@ export function BankInfo({ item, onUse, current = {} }) {
     <div class="small muted">From your bank (read-only)</div>
     ${rows.map(([label, value, field]) => html`<div class="row small" style="justify-content:space-between;gap:8px">
       <span><span class="muted">${label}:</span> ${value}</span>
-      ${onUse && field ? (current[field] === value ? html`<span class="badge pos">In use</span>` : html`<button class="btn sm ghost" type="button" onClick=${() => onUse(field, value)}>Use this</button>`) : null}
+      ${onUse && field ? html`<span class="row" style="gap:8px">
+        ${auto?.[field] ? null : current[field] === value ? html`<span class="badge pos">In use</span>` : html`<button class="btn sm ghost" type="button" onClick=${() => onUse(field, value)}>Use this</button>`}
+        ${onAuto ? html`<label class="check small"><input type="checkbox" checked=${!!auto?.[field]} onChange=${e => onAuto(field, e.target.checked)} /> Always use</label>` : null}
+      </span>` : null}
     </div>`)}
   </div>`;
+}
+
+const FIELD_FLAG = { institution: 'autoInstitution', accountNumber: 'autoLastFour' };
+const bankValue = (b, field) => field === 'institution' ? b.institution : (b.mask ? `···${b.mask}` : '');
+const planItems = plan => [...plan.accounts.filter(a => !a.unitId), ...plan.debts];
+
+// Brings every item set to "always use" in line with the latest bank data. Not an undo step: it is
+// re-applied on the next sync anyway.
+export function applyAuto() {
+  const accounts = cache.accounts;
+  if (!accounts || !accounts.length) return;
+  const plan = store.plan;
+  const byId = Object.fromEntries(accounts.map(b => [b.id, b]));
+  const balances = [];
+  for (const item of planItems(plan)) {
+    const b = item.link?.auto && byId[item.link.ref];
+    if (b && b.current != null && Math.round(b.current * 100) / 100 !== item.balance) balances.push([item.id, Math.round(b.current * 100) / 100]);
+  }
+  const fields = [];
+  for (const [id, d] of Object.entries(plan.emergency?.items || {})) {
+    const item = planItems(plan).find(x => x.id === id);
+    const b = item?.link && byId[item.link.ref];
+    if (!b) continue;
+    for (const [field, flag] of Object.entries(FIELD_FLAG)) {
+      const v = bankValue(b, field);
+      if (d[flag] && v && d[field] !== v) fields.push([id, field, v]);
+    }
+  }
+  if (!balances.length && !fields.length) return;
+  store.update(p => {
+    for (const [id, v] of balances) { const x = planItems(p).find(i => i.id === id); if (x) x.balance = v; }
+    for (const [id, field, v] of fields) { if (p.emergency.items[id]) p.emergency.items[id][field] = v; }
+  }, { skipHistory: true });
+}
+
+export function setAutoBalance(itemId, on) {
+  store.update(p => { const x = [...p.accounts, ...p.debts].find(i => i.id === itemId); if (x?.link) { if (on) x.link.auto = true; else delete x.link.auto; } }, { skipHistory: true });
+  if (on) applyAuto();
+}
+
+export function setAutoField(itemId, field, on) {
+  const flag = FIELD_FLAG[field];
+  store.update(p => { p.emergency.items[itemId] = { ...emptyDetails(), ...(p.emergency.items[itemId] || {}), [flag]: on }; });
+  if (on) applyAuto();
+}
+
+// Loads bank data when the app opens and again when you come back to it, then applies "always use" items.
+export function startBank() {
+  let last = 0;
+  const load = () => { if (Date.now() - last > 60000 && ['synced', 'saving'].includes(sync.state.status)) { last = Date.now(); loadBank(); } };
+  sync.subscribe(load);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
+  load();
 }
 
 // Plan accounts/debts that can take a bank balance (share accounts are priced in units, so they are left out).
@@ -178,7 +238,7 @@ export function BankCard() {
         </div>`)}
       </div>`)}
       ${bank.accounts && !bank.accounts.length ? html`<span class="small muted">No banks connected yet.</span>` : null}
-      <span class="small muted">Balances never change your plan by themselves — use a check-in to review and apply them.</span>
+      <span class="small muted">Balances only change your plan when you choose: use a check-in, “Use as balance” on an item, or switch on “Always use the bank balance” for it.</span>
     </div>
   </div>`;
 }

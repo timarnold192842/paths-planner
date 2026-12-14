@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'preact/hooks';
 import { html, cls } from './h.js';
 import { store, useStore, useUI } from '../store.js';
 import { Field, Text, TextArea, Select } from './editors.js';
-import { BankInfo } from './bankui.js';
+import { BankInfo, setAutoField } from './bankui.js';
 import { EmergencyDoc } from './emergencydoc.js';
 import { kindInfo, newId } from '../engine/model.js';
 import { todayYMD, formatDate, parseYMD } from '../engine/dates.js';
@@ -83,7 +83,7 @@ function DetailFields({ get, set, kind, isDebt, guess, builtIn, item }) {
   const f = fieldsFor(kind, isDebt);
   const T = (label, k, extra = {}) => html`<${Field} label=${label} hint=${extra.hint}><${Text} plain value=${get(k)} list=${extra.list} placeholder=${extra.placeholder} onInput=${v => set(k, v)} /><//>`;
   return html`<div class="stack" style="gap:12px">
-    ${item?.link && f.sign ? html`<${BankInfo} item=${item} onUse=${(k, v) => set(k, v)} current=${{ institution: get('institution'), accountNumber: get('accountNumber') }} />` : null}
+    ${item?.link && f.sign ? html`<${BankInfo} item=${item} onUse=${(k, v) => set(k, v)} current=${{ institution: get('institution'), accountNumber: get('accountNumber') }} auto=${{ institution: get('autoInstitution'), accountNumber: get('autoLastFour') }} onAuto=${(k, on) => setAutoField(item.id, k, on)} />` : null}
     <div class="form-grid">
       ${f.sign ? T(f.institution, 'institution', { list: 'em-institutions' }) : null}
       ${f.sign ? T(isDebt ? 'Account / loan number' : 'Account number', 'accountNumber') : null}

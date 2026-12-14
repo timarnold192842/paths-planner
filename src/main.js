@@ -15,6 +15,7 @@ import { findWhatIf } from './engine/whatif.js';
 import { useScrollAnchor } from './ui/scrollanchor.js';
 import { SyncChip, ConflictBar } from './ui/syncui.js';
 import { startSync } from './sync.js';
+import { startBank } from './ui/bankui.js';
 
 function SaveStatus() {
   const s = store.saveState;
@@ -84,4 +85,4 @@ function App() {
 
 render(html`<${App} />`, document.getElementById('app'));
 loadFromQuery();
-startSync();
+startSync().then(startBank);

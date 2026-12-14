@@ -37,7 +37,8 @@ const DETAIL_KEYS = ['institution', 'accountNumber', 'website', 'phone', 'userna
 
 export const emptyDetails = () => ({
   institution: '', accountNumber: '', website: '', phone: '', username: '', vaultItem: '', owner: '', titling: '',
-  beneficiary: '', contingent: '', successorOwner: '', instructions: '', note: '', hideNote: false, docs: '', debtType: '', omit: false
+  beneficiary: '', contingent: '', successorOwner: '', instructions: '', note: '', hideNote: false, docs: '', debtType: '', omit: false,
+  autoInstitution: false, autoLastFour: false // keep these two in step with the linked bank on every sync
 });
 
 export const emptyEmergency = () => ({
