@@ -287,6 +287,10 @@ export function BankCard() {
   const counts = {};
   for (const x of [...plan.accounts, ...plan.debts]) counts[x.id] = linkRefs(x).length;
   const opts = targets(plan);
+  // A new link is far more often to an item with nothing linked yet, so those come first.
+  const unlinkedOpts = opts.filter(t => !counts[t.id]);
+  const linkedOpts = opts.filter(t => counts[t.id]);
+  const optionFor = t => html`<option value=${t.id}>${t.label} · plan ${money(t.balance || 0, true)}${counts[t.id] ? ` · ${counts[t.id]} linked` : ''}</option>`;
   const run = async fn => { setBusy(true); setMsg(''); try { await fn(); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
   const groups = {};
   for (const a of bank.accounts || []) (groups[a.institution + a.item] ||= { name: a.institution, item: a.item, needsLogin: a.needsLogin, list: [] }).list.push(a);
@@ -327,7 +331,8 @@ export function BankCard() {
                 <div class="bank-bal">${a.current == null ? '—' : money(a.current)}</div>
                 <select class="bank-match" aria-label=${`Plan item for ${shortName(a.name)}`} value=${linked} onChange=${e => setLink(a.id, e.target.value)}>
                   <option value="">Match to plan item…</option>
-                  ${opts.map(t => html`<option value=${t.id}>${t.label} · plan ${money(t.balance || 0, true)}${counts[t.id] ? ` · ${counts[t.id]} linked` : ''}</option>`)}
+                  ${unlinkedOpts.length ? html`<optgroup label="Not linked yet">${unlinkedOpts.map(optionFor)}</optgroup>` : null}
+                  ${linkedOpts.length ? html`<optgroup label="Already linked (adds this account to it)">${linkedOpts.map(optionFor)}</optgroup>` : null}
                 </select>
               </div>`;
             })}
