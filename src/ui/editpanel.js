@@ -20,7 +20,7 @@ import { remainingVests, shareFlowCandidates, convertShareFlows, grantTotals } f
 const TABS = [['flows', 'Cash flows', 'Cash flow'], ['accounts', 'Accounts', 'Account'], ['debts', 'Debts', 'Debt'], ['grants', 'Grants', 'Grant'], ['events', 'Events', 'Event'], ['units', 'Prices', 'Price model']];
 
 // A number box that keeps its own text while focused and commits shortly after typing stops.
-function LiveNum({ value, onCommit, label, width = 92, suffix, usd }) {
+function LiveNum({ value, onCommit, label, width = 92, suffix, usd, disabled, title }) {
   const show = v => (usd ? formatMoneyInput(v) : v ?? '');
   const [text, setText] = useState(show(value));
   const focused = useRef(false);
@@ -42,7 +42,7 @@ function LiveNum({ value, onCommit, label, width = 92, suffix, usd }) {
     timer.current = setTimeout(() => commit(String(next)), 250);
   };
   return html`<label class="live-num">
-    <input type=${usd ? 'text' : 'number'} inputmode="decimal" step=${usd ? undefined : step} value=${text} aria-label=${label} style=${`width:${usd ? width + 20 : width}px`} autocomplete="off"
+    <input type=${usd ? 'text' : 'number'} inputmode="decimal" step=${usd ? undefined : step} value=${text} aria-label=${label} style=${`width:${usd ? width + 20 : width}px`} autocomplete="off" disabled=${disabled} title=${title}
       onFocus=${e => { focused.current = true; if (usd) { setText(value == null ? '' : String(value)); const el = e.target; setTimeout(() => el.select?.(), 0); } }}
       onBlur=${e => { focused.current = false; clearTimeout(timer.current); const n = commit(e.target.value); setText(show(n === undefined ? value : n)); }}
       onInput=${e => { const t = e.target.value; setText(t); clearTimeout(timer.current); timer.current = setTimeout(() => commit(t), 250); }}
@@ -277,7 +277,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
       return html`<div key=${k.id}>${groupHead(k.id, k.label, items.length, compact(total))}${isOpen(k.id) ? items.map(a => row('accounts', a, k.id, ids, e => {
         const unit = plan.units.find(u => u.id === e.unitId);
         return {
-          fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} usd=${!unit} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
+          fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} suffix=${unit ? unit.symbol : null} usd=${!unit} disabled=${!!e.link?.auto && !unit} title=${e.link?.auto && !unit ? 'Following your bank — turn off “Always use the bank balance” to type a value' : undefined} onCommit=${v => edit('accounts', a.id, 'balance', v ?? 0)} />`,
           meta: `${e.growth ? `${e.growth}%/yr` : 'no growth'}${unit ? ` · ${money(e.balance * unit.price)} at ${money(unit.price, true)}` : ''}${e.costBasis != null && e.costBasis !== '' ? ` · basis ${compact(e.costBasis)}` : ''}${e.ownedFrom ? ` · from ${formatDate(e.ownedFrom)}` : ''}`,
           tags: [
             linkTag(e),
@@ -296,7 +296,7 @@ export function EditPanel({ whatIfId, onDone, open, onOpen: openRaw, onClose }) 
     const items = plan.debts.filter(shown);
     const ids = items.map(d => d.id);
     body = items.map(d => row('debts', d, '', ids, e => ({
-      fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} usd onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
+      fields: html`<${LiveNum} value=${e.balance} label=${`${e.name} balance`} usd disabled=${!!e.link?.auto} title=${e.link?.auto ? 'Following your bank — turn off “Always use the bank balance” to type a value' : undefined} onCommit=${v => edit('debts', d.id, 'balance', v ?? 0)} />`,
       meta: `${e.rate || 0}%${(e.rateSteps || []).length ? ` → ${e.rateSteps.map(x => `${x.rate}% from ${formatMonthYear(x.date)}`).join(', ')}` : ''} · ${e.paymentRule && e.paymentRule !== 'fixed' ? { amortize: `paid off over ${e.termMonths || '?'} months`, interestOnly: 'interest only', minimum: `minimum ${e.minPct ?? 1}% (at least ${money(e.payment)})` }[e.paymentRule] : `${money(e.payment)}/mo`}${e.payoffDate ? ` · paid off ${formatMonthYear(e.payoffDate)}` : ''}${e.start ? ` · starts ${formatDate(e.start)}` : ''}${e.proceedsTo ? ` · → ${name(e.proceedsTo)}` : ''}`,
       tags: [
         linkTag(e),
