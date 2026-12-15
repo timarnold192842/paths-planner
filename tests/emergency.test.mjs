@@ -4,7 +4,7 @@ import { normalizePlan } from '../src/engine/model.js';
 import { runPlan } from '../src/engine/metrics.js';
 import { upgradePlan } from '../src/engine/migrate.js';
 import { createWhatIf, applyWhatIf, deleteWhatIf, setField } from '../src/engine/whatif.js';
-import { normalizeEmergency, stripEmergency, keepEmergency, hasDetails, maskNumber, groupNumber, buildDoc, gaps } from '../src/engine/emergency.js';
+import { normalizeEmergency, stripEmergency, keepEmergency, hasDetails, maskNumber, groupNumber, buildDoc, gaps, detailsFor, ownDetails } from '../src/engine/emergency.js';
 import { demoPlan } from '../src/demo.js';
 
 const NUM = '0000 1234 5678';
@@ -153,4 +153,19 @@ test('the demo plan produces a full document', () => {
   const doc = buildDoc(normalizePlan(demoPlan()), { today: '2026-06-01' });
   assert.equal(doc.sections.length, 11);
   assert.equal(gaps(normalizePlan(demoPlan())).length, 0);
+});
+
+test('institution details fill blank sign-in fields, an account keeps its own, and stripping removes them', () => {
+  const p = plan({ emergency: {
+    institutions: { ' northfield  BANK ': { name: 'Northfield Bank', website: 'northfield.example', username: 'shared.user', vaultItem: 'Northfield login' } },
+    items: { chk: { institution: 'northfield bank', username: 'own.user' }, ira: { institution: 'Northfield Bank' } }
+  } });
+  assert.deepEqual(Object.keys(p.emergency.institutions), ['northfield bank']);
+  assert.equal(detailsFor(p, 'chk').username, 'own.user');
+  assert.equal(detailsFor(p, 'chk').website, 'northfield.example');
+  assert.equal(detailsFor(p, 'ira').vaultItem, 'Northfield login');
+  assert.equal(ownDetails(p, 'ira').website, ''); // typed values only, so the editor shows placeholders
+  assert.match(text(buildDoc(p, { today: '2026-01-02' })), /northfield\.example/);
+  assert.equal(hasDetails(normalizeEmergency({ institutions: { a: { name: 'A', website: 'a.example' } } }, p)), true);
+  assert.deepEqual(stripEmergency(p).emergency.institutions, {});
 });

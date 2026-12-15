@@ -44,8 +44,12 @@ export const emptyDetails = () => ({
 export const emptyEmergency = () => ({
   title: '', preparedBy: '', preparedFor: '', reviewedAt: null, letter: '', wishes: '',
   access: { manager: '1Password', accountEmail: '', emergencyKit: '', devices: '', twoFactor: '', email: '', backupFile: '', notes: '' },
-  people: [], items: {}, extras: [], documents: [], checklist: { hidden: [], added: [] }
+  people: [], items: {}, institutions: {}, extras: [], documents: [], checklist: { hidden: [], added: [] }
 });
+
+// Sign-in details shared by every account at one institution; an account's own value wins.
+export const INSTITUTION_FIELDS = ['website', 'phone', 'username', 'vaultItem'];
+export const institutionKey = name => String(name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
 const list = v => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -67,10 +71,29 @@ export function normalizeEmergency(raw, plan) {
   for (const [id, d] of Object.entries(isObj(src.items) ? src.items : {})) {
     if (live.has(id) && isObj(d)) e.items[id] = { ...emptyDetails(), ...d };
   }
+  e.institutions = {};
+  for (const [k, v] of Object.entries(isObj(src.institutions) ? src.institutions : {})) {
+    const key = institutionKey(k);
+    if (key && isObj(v)) e.institutions[key] = { name: String(v.name || k), ...Object.fromEntries(INSTITUTION_FIELDS.map(f => [f, String(v[f] ?? '')])) };
+  }
   return e;
 }
 
-export const detailsFor = (plan, id) => ({ ...emptyDetails(), ...(plan.emergency?.items?.[id] || {}) });
+// What was typed on the account itself.
+export const ownDetails = (plan, id) => ({ ...emptyDetails(), ...(plan.emergency?.items?.[id] || {}) });
+
+export const institutionFor = (plan, name) => {
+  const v = plan.emergency?.institutions?.[institutionKey(name)] || {};
+  return Object.fromEntries(INSTITUTION_FIELDS.map(f => [f, String(v[f] ?? '')]));
+};
+
+// The account's details with blank sign-in fields filled from its institution. Used for the document.
+export const detailsFor = (plan, id) => {
+  const d = ownDetails(plan, id);
+  const inst = institutionFor(plan, d.institution);
+  for (const f of INSTITUTION_FIELDS) if (!String(d[f] || '').trim() && inst[f].trim()) d[f] = inst[f];
+  return d;
+};
 
 const filled = v => (typeof v === 'string' ? v.trim() !== '' : !!v);
 
@@ -81,6 +104,7 @@ export function hasDetails(em) {
   if (['title', 'preparedBy', 'preparedFor', 'letter', 'wishes'].some(k => filled(em[k]))) return true;
   if (Object.entries(em.access || {}).some(([k, v]) => filled(v) && v !== base.access[k])) return true;
   if (['people', 'extras', 'documents'].some(k => (em[k] || []).length)) return true;
+  if (Object.values(em.institutions || {}).some(v => INSTITUTION_FIELDS.some(f => filled(v?.[f])))) return true;
   if ((em.checklist?.hidden || []).length || (em.checklist?.added || []).length) return true;
   return Object.values(em.items || {}).some(d => DETAIL_KEYS.some(k => filled(d?.[k])) || d?.omit || d?.hideNote);
 }

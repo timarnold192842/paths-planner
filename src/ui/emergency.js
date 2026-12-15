@@ -3,12 +3,12 @@ import { useEffect, useRef } from 'preact/hooks';
 import { html, cls } from './h.js';
 import { store, useStore, useUI } from '../store.js';
 import { Field, Text, TextArea, Select } from './editors.js';
-import { BankInfo, setAutoField } from './bankui.js';
+import { BankInfo, setAutoField, useBank } from './bankui.js';
 import { EmergencyDoc } from './emergencydoc.js';
 import { kindInfo, newId } from '../engine/model.js';
 import { todayYMD, formatDate, parseYMD } from '../engine/dates.js';
 import {
-  buildDoc, gaps, detailsFor, emptyDetails, guessDebtType, TITLING, DEBT_TYPES, EXTRA_CATEGORIES, STEP_GROUPS, DEFAULT_STEPS, TAX_NOTES, NO_PASSWORDS
+  buildDoc, gaps, detailsFor, ownDetails, institutionFor, institutionKey, INSTITUTION_FIELDS, emptyDetails, guessDebtType, TITLING, DEBT_TYPES, EXTRA_CATEGORIES, STEP_GROUPS, DEFAULT_STEPS, TAX_NOTES, NO_PASSWORDS
 } from '../engine/emergency.js';
 
 const NOTE_NO_PW = NO_PASSWORDS;
@@ -79,9 +79,9 @@ function neededKeys(kind, isDebt) {
   return ['institution', 'accountNumber', 'vaultItem', 'owner', ...(BENEFICIARY_KINDS.includes(kind) ? ['beneficiary'] : []), ...(kind === 'education' ? ['successorOwner'] : [])];
 }
 
-function DetailFields({ get, set, kind, isDebt, guess, builtIn, item }) {
+function DetailFields({ get, set, kind, isDebt, guess, builtIn, item, inherited = {}, instName = '' }) {
   const f = fieldsFor(kind, isDebt);
-  const T = (label, k, extra = {}) => html`<${Field} label=${label} hint=${extra.hint}><${Text} plain value=${get(k)} list=${extra.list} placeholder=${extra.placeholder} onInput=${v => set(k, v)} /><//>`;
+  const T = (label, k, extra = {}) => html`<${Field} label=${label} hint=${extra.hint}><${Text} plain value=${get(k)} list=${extra.list} placeholder=${inherited[k] ? `${inherited[k]} (from ${instName})` : extra.placeholder} onInput=${v => set(k, v)} /><//>`;
   return html`<div class="stack" style="gap:12px">
     ${item?.link && f.sign ? html`<${BankInfo} item=${item} onUse=${(k, v) => set(k, v)} current=${{ institution: get('institution'), accountNumber: get('accountNumber') }} auto=${{ institution: get('autoInstitution'), accountNumber: get('autoLastFour') }} onAuto=${(k, on) => setAutoField(item.id, k, on)} />` : null}
     <div class="form-grid">
@@ -109,9 +109,11 @@ function ItemRows({ plan, coll, open, setOpen }) {
   const isDebt = coll === 'debts';
   const items = plan[coll].filter(x => !x.madeFor);
   return items.map(item => {
-    const d = detailsFor(plan, item.id);
+    const d = ownDetails(plan, item.id);
+    const eff = detailsFor(plan, item.id);
+    const inherited = Object.fromEntries(INSTITUTION_FIELDS.map(k => [k, String(d[k] || '').trim() ? '' : institutionFor(plan, d.institution)[k]]));
     const keys = neededKeys(item.kind, isDebt);
-    const done = keys.filter(k => String(d[k] || '').trim()).length;
+    const done = keys.filter(k => String(eff[k] || '').trim()).length;
     const isOpen = open === item.id;
     const set = (k, v) => edit(e => { e.items[item.id] = { ...emptyDetails(), ...(e.items[item.id] || {}), [k]: v }; }, `em.item.${item.id}.${k}`);
     return html`<div class=${cls('em-item', d.omit && 'off')} id=${`em-row-${item.id}`} key=${item.id}>
@@ -121,7 +123,7 @@ function ItemRows({ plan, coll, open, setOpen }) {
         <span onClick=${e => e.stopPropagation()} class="row" style="gap:6px"><span class="small muted">Include</span><${Switch} on=${!d.omit} label=${`Include ${item.name} in the document`} onChange=${on => set('omit', !on)} /></span>
         <span class="small muted">${isOpen ? '▾' : '▸'}</span>
       </div>
-      ${isOpen ? html`<div class="em-item-body"><${DetailFields} item=${item} get=${k => d[k]} set=${set} kind=${item.kind} isDebt=${isDebt} guess=${isDebt ? guessDebtType(item, plan) : ''} builtIn=${isDebt ? '' : TAX_NOTES[item.kind]?.text || TAX_NOTES.other.text} /></div>` : null}
+      ${isOpen ? html`<div class="em-item-body"><${DetailFields} item=${item} inherited=${inherited} instName=${d.institution} get=${k => d[k]} set=${set} kind=${item.kind} isDebt=${isDebt} guess=${isDebt ? guessDebtType(item, plan) : ''} builtIn=${isDebt ? '' : TAX_NOTES[item.kind]?.text || TAX_NOTES.other.text} /></div>` : null}
     </div>`;
   });
 }
@@ -193,6 +195,33 @@ function Missing({ plan, jump }) {
   const list = gaps(plan);
   if (!list.length) return html`<div class="notice info" style="background:var(--pos-soft);color:var(--pos)">Nothing obvious is missing.</div>`;
   return html`<div class="notice em-missing"><div><b>Still missing:</b> ${list.map((g, i) => html`${i ? ' · ' : ' '}<a href="#/emergency" onClick=${e => { e.preventDefault(); jump(g); }}>${g.text}</a>`)}</div></div>`;
+}
+
+function Institutions({ plan }) {
+  const em = plan.emergency;
+  const bank = useBank();
+  const names = new Map(); // key -> display name
+  const add = n => { const k = institutionKey(n); if (k && !names.has(k)) names.set(k, String(n).trim()); };
+  [...Object.values(em.items), ...em.extras].forEach(d => add(d.institution));
+  (bank.accounts || []).forEach(a => add(a.institution));
+  Object.entries(em.institutions || {}).forEach(([k, v]) => { if (!names.has(k)) names.set(k, v.name || k); });
+  const count = k => Object.values(em.items).filter(d => institutionKey(d.institution) === k).length;
+  const set = (k, name, field, v) => edit(e => { e.institutions[k] = { ...INSTITUTION_FIELDS.reduce((o, f) => ({ ...o, [f]: '' }), {}), ...(e.institutions[k] || {}), name, [field]: v }; }, `em.inst.${k}.${field}`);
+  const rows = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  return html`<${Card} id="institutions" title="Institutions" hint="Sign-in details that are the same for every account at one institution. An account can still have its own.">
+    ${rows.length ? html`<div class="stack" style="gap:14px">${rows.map(([k, name]) => {
+      const v = em.institutions[k] || {};
+      const n = count(k);
+      return html`<div class="em-item" key=${k}><div class="em-item-body" style="padding:12px 14px">
+        <div class="row" style="justify-content:space-between;margin-bottom:8px"><b>${name}</b><span class="small muted">${n ? `${n} account${n === 1 ? '' : 's'} in the plan` : 'No accounts use it yet'}</span></div>
+        <div class="form-grid">
+          <${Field} label="Website"><${Text} plain value=${v.website || ''} placeholder="example.com" onInput=${x => set(k, name, 'website', x)} /><//>
+          <${Field} label="Phone"><${Text} plain value=${v.phone || ''} onInput=${x => set(k, name, 'phone', x)} /><//>
+          <${Field} label="Username"><${Text} plain value=${v.username || ''} onInput=${x => set(k, name, 'username', x)} /><//>
+          <${Field} label="Password-manager item" hint="The name of the entry to look up"><${Text} plain value=${v.vaultItem || ''} onInput=${x => set(k, name, 'vaultItem', x)} /><//>
+        </div></div></div>`;
+    })}</div>` : html`<p class="small muted" style="margin:0">Fill in “Held at” on an account (or connect a bank) and the institution appears here.</p>`}
+  <//>`;
 }
 
 function datalists(plan) {
@@ -267,6 +296,7 @@ export function EmergencyPage() {
         <${Card} id="wishes" title="What I'd like you to do" hint="Overall wishes. Instructions on each account are collected under this too.">
           <${TextArea} plain rows=${3} value=${em.wishes} placeholder="e.g. Keep the house. Sell individual stocks and move the money to an index fund." onInput=${v => edit(e => { e.wishes = v; }, 'em.wishes')} />
         <//>
+        <${Institutions} plan=${plan} />
         <${Card} id="accounts" title="Accounts" hint="Every account in the plan. Open one to add its details; switch it off to leave it out.">
           <div class="em-items"><${ItemRows} plan=${plan} coll="accounts" open=${open} setOpen=${setOpen} /></div>
         <//>
