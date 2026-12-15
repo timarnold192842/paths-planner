@@ -1,9 +1,27 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { html } from './h.js';
 import { sync, useSync } from '../sync.js';
 import { toast } from './toast.js';
 
 const when = iso => { try { return new Date(iso).toLocaleString(); } catch { return ''; } };
+
+const ago = ms => {
+  const m = Math.floor((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? '' : 's'} ago`;
+};
+
+// Date and time of the last successful sync, with a live "x min ago".
+function SyncedAt({ at }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 20000); return () => clearInterval(t); }, []);
+  const d = new Date(at);
+  return html`<span class="sync-when" title=${d.toLocaleString()}>${d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${ago(at)}</span>`;
+}
 
 // Small status in the topbar; hidden when this copy of the app has no server.
 export function SyncChip() {
@@ -11,7 +29,10 @@ export function SyncChip() {
   if (s.status === 'unavailable') return null;
   const label = { signedout: 'Sign in to sync', synced: 'Synced', saving: 'Saving…', offline: 'Offline', conflict: 'Needs attention', error: 'Sync problem' }[s.status];
   const kind = { synced: 'pos', saving: '', offline: 'warn', conflict: 'warn', error: 'neg', signedout: 'blue' }[s.status];
-  return html`<a class=${`badge ${kind}`} href="#/settings" title=${s.message || 'Sync settings'} onClick=${() => { if (s.status === 'synced') sync.syncNow(); }}>${label}</a>`;
+  return html`<span class="sync-chip">
+    <a class=${`badge ${kind}`} href="#/settings" title=${s.message || 'Sync settings'} onClick=${() => { if (s.status === 'synced') sync.syncNow(); }}>${label}</a>
+    ${s.at && s.status !== 'signedout' ? html`<${SyncedAt} at=${s.at} />` : null}
+  </span>`;
 }
 
 // Shown over the page when another device changed the plan while this one has unsaved edits.

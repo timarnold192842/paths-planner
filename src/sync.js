@@ -85,6 +85,7 @@ async function pull() {
     if (res.status === 401) { saved.token = null; persist(); setState({ status: 'signedout', message: 'Please sign in again' }); return; }
     if (res.status !== 200) return;
     const remote = res.body;
+    if (state.status !== 'conflict') setState({ at: Date.now() }); // a successful check counts as up to date
     if (state.status === 'offline') setState({ status: 'synced', message: '' });
     if (remote.rev === 0) { if (dirty() || saved.rev == null) await push(); return; }
     if (remote.rev === (saved.rev || 0)) { if (dirty()) schedulePush(); return; }
