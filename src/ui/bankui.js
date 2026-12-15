@@ -22,8 +22,10 @@ const setCache = patch => { cache = { ...cache, ...patch }; for (const fn of lis
 export const cacheAccounts = () => cache.accounts;
 
 export async function loadBank() {
-  const res = await serverApi('/api/bank/accounts');
-  if (res.status === 200) setCache({ accounts: res.body.accounts, env: res.body.env });
+  try {
+    const res = await serverApi('/api/bank/accounts');
+    if (res.status === 200) setCache({ accounts: res.body.accounts, env: res.body.env });
+  } catch { /* offline: keep what we have */ }
   return cache.accounts;
 }
 
@@ -234,8 +236,8 @@ export function startBank() {
 
 // Plan accounts/debts that can take a bank balance (share accounts are priced in units, so they are left out).
 const targets = plan => [
-  ...plan.accounts.filter(a => !a.unitId).map(a => ({ id: a.id, label: a.name, coll: 'accounts' })),
-  ...plan.debts.map(d => ({ id: d.id, label: `${d.name} (loan)`, coll: 'debts' }))
+  ...plan.accounts.filter(a => !a.unitId).map(a => ({ id: a.id, label: a.name, balance: a.balance, coll: 'accounts' })),
+  ...plan.debts.map(d => ({ id: d.id, label: `${d.name} (loan)`, balance: d.balance, coll: 'debts' }))
 ];
 const linkedTo = (plan, bankId) => [...plan.accounts, ...plan.debts].find(x => linkRefs(x).includes(bankId))?.id || '';
 
@@ -325,7 +327,7 @@ export function BankCard() {
                 <div class="bank-bal">${a.current == null ? '—' : money(a.current)}</div>
                 <select class="bank-match" aria-label=${`Plan item for ${shortName(a.name)}`} value=${linked} onChange=${e => setLink(a.id, e.target.value)}>
                   <option value="">Match to plan item…</option>
-                  ${opts.map(t => html`<option value=${t.id}>${t.label}${counts[t.id] ? ` · ${counts[t.id]} linked` : ''}</option>`)}
+                  ${opts.map(t => html`<option value=${t.id}>${t.label} · plan ${money(t.balance || 0, true)}${counts[t.id] ? ` · ${counts[t.id]} linked` : ''}</option>`)}
                 </select>
               </div>`;
             })}
