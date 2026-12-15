@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { html, money } from './h.js';
+import { html, money, cls } from './h.js';
 import { store } from '../store.js';
 import { sync, useSync, serverApi } from '../sync.js';
 import { emptyDetails } from '../engine/emergency.js';
@@ -240,6 +240,15 @@ export function linkedBalances(plan, accounts) {
   return out;
 }
 
+// Vanguard-style names end with the owner and a masked number (", Name-*******45-02); drop that part, keep the rest as a tooltip.
+const shortName = n => String(n || '').replace(/,\s[^,]*\*{3,}.*$/, '');
+const KIND_LABELS = { hsa: 'HSA', '401k': '401(k)', '403b': '403(b)', ira: 'IRA', roth: 'Roth IRA', '529': '529', cd: 'CD', 'credit card': 'Credit card' };
+const kindLabel = a => { const k = String(a.subtype || a.type || '').toLowerCase(); return KIND_LABELS[k] || titleCase(k); };
+const ago = ms => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+};
+
 export function BankCard() {
   const s = useSync();
   const bank = useBank();
@@ -247,30 +256,55 @@ export function BankCard() {
   const [msg, setMsg] = useState('');
   if (s.status === 'unavailable' || s.status === 'signedout') return null;
   const plan = store.plan;
+  const opts = targets(plan);
   const run = async fn => { setBusy(true); setMsg(''); try { await fn(); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
   const groups = {};
-  for (const a of bank.accounts || []) (groups[a.institution] ||= { item: a.item, needsLogin: a.needsLogin, list: [] }).list.push(a);
+  for (const a of bank.accounts || []) (groups[a.institution + a.item] ||= { name: a.institution, item: a.item, needsLogin: a.needsLogin, list: [] }).list.push(a);
+  const all = bank.accounts || [];
+  const matched = all.filter(a => linkedTo(plan, a.id)).length;
+  const newest = all.reduce((m, a) => Math.max(m, a.asOf || 0), 0);
   return html`<div class="card">
-    <div class="card-head"><h3>Linked banks</h3>${bank.env === 'sandbox' ? html`<span class="badge warn">Test mode — fake banks</span>` : null}</div>
-    <div class="card-pad stack" style="gap:12px">
-      <div class="row" style="gap:8px;flex-wrap:wrap">
+    <div class="card-head"><h3>Linked banks</h3>${bank.env === 'sandbox' ? html`<span class="badge warn">Test mode — fake banks</span>` : null}
+      <div class="row" style="gap:8px;margin-left:auto">
+        ${all.length ? html`<button class="btn sm" disabled=${busy} onClick=${() => run(async () => { const errs = await refreshBank(); const n = Object.keys(errs).length; toast(n ? `${n} bank(s) need attention` : 'Balances refreshed'); })}>${busy ? 'Working…' : 'Refresh balances'}</button>` : null}
         <button class="btn sm primary" disabled=${busy} onClick=${() => run(() => connectBank())}>Connect a bank</button>
-        ${bank.accounts?.length ? html`<button class="btn sm" disabled=${busy} onClick=${() => run(async () => { const errs = await refreshBank(); const n = Object.keys(errs).length; toast(n ? `${n} bank(s) need attention` : 'Balances refreshed'); })}>Refresh balances</button>` : null}
-        ${msg ? html`<span class="small" style="color:var(--neg)">${msg}</span>` : null}
       </div>
-      ${Object.entries(groups).map(([inst, g]) => html`<div class="stack" style="gap:6px">
-        <div class="row" style="justify-content:space-between"><strong>${inst}</strong>
-          <span class="row" style="gap:6px">${g.needsLogin ? html`<button class="btn sm" onClick=${() => run(() => connectBank(g.item))}>Sign in again</button>` : null}
-          <button class="btn sm ghost" onClick=${() => { if (confirm(`Disconnect ${inst}?`)) run(() => removeItem(g.item)); }}>Disconnect</button></span></div>
-        ${g.list.map(a => html`<div class="row small" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span>${a.name}${a.mask ? ` ···${a.mask}` : ''} · ${a.current == null ? '—' : money(a.current)}</span>
-          <select aria-label=${`Plan item for ${a.name}`} value=${linkedTo(plan, a.id)} onChange=${e => setLink(a.id, e.target.value)}>
-            <option value="">Not used in the plan</option>
-            ${targets(plan).map(t => html`<option value=${t.id}>${t.label}</option>`)}
-          </select>
-        </div>`)}
-      </div>`)}
-      ${bank.accounts && !bank.accounts.length ? html`<span class="small muted">No banks connected yet.</span>` : null}
+    </div>
+    <div class="card-pad stack" style="gap:14px">
+      ${msg ? html`<div class="small" style="color:var(--neg)">${msg}</div>` : null}
+      ${all.length ? html`<div class="small muted">${all.length} account${all.length === 1 ? '' : 's'} at ${Object.keys(groups).length} bank${Object.keys(groups).length === 1 ? '' : 's'} · ${matched} matched to your plan${newest ? ` · updated ${ago(newest)}` : ''}</div>` : null}
+      ${Object.values(groups).map(g => {
+        const mine = g.list.filter(a => linkedTo(plan, a.id)).length;
+        return html`<details class="bank-group" open>
+          <summary>
+            <span class="bank-chev" aria-hidden="true">›</span>
+            <strong>${g.name}</strong>
+            <span class="small muted">${g.list.length} account${g.list.length === 1 ? '' : 's'}${mine ? ` · ${mine} matched` : ''}</span>
+            ${g.needsLogin ? html`<span class="badge warn">Sign-in needed</span>` : null}
+            <span class="bank-actions">
+              ${g.needsLogin ? html`<button class="btn sm" onClick=${e => { e.preventDefault(); run(() => connectBank(g.item)); }}>Sign in again</button>` : null}
+              <button class="btn sm ghost" onClick=${e => { e.preventDefault(); if (confirm(`Disconnect ${g.name}? Linked accounts stay in your plan.`)) run(() => removeItem(g.item)); }}>Disconnect</button>
+            </span>
+          </summary>
+          <div class="bank-rows">
+            ${g.list.map(a => {
+              const linked = linkedTo(plan, a.id);
+              return html`<div class=${cls('bank-row', linked && 'matched')} key=${a.id}>
+                <div class="bank-name" title=${a.name}>
+                  <span class="bank-title">${shortName(a.name)}</span>
+                  <span class="small muted">${[a.mask ? `···${a.mask}` : '', kindLabel(a)].filter(Boolean).join(' · ')}</span>
+                </div>
+                <div class="bank-bal">${a.current == null ? '—' : money(a.current)}</div>
+                <select class="bank-match" aria-label=${`Plan item for ${shortName(a.name)}`} value=${linked} onChange=${e => setLink(a.id, e.target.value)}>
+                  <option value="">Match to plan item…</option>
+                  ${opts.map(t => html`<option value=${t.id}>${t.label}</option>`)}
+                </select>
+              </div>`;
+            })}
+          </div>
+        </details>`;
+      })}
+      ${bank.accounts && !all.length ? html`<span class="small muted">No banks connected yet. Connect one to bring in balances.</span>` : null}
       <span class="small muted">Balances only change your plan when you choose: use a check-in, “Use as balance” on an item, or switch on “Always use the bank balance” for it.</span>
     </div>
   </div>`;
