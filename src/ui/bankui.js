@@ -103,28 +103,41 @@ export async function removeItem(itemId) {
   if (res.status === 200) setCache({ accounts: res.body.accounts });
 }
 
-export const bankFor = item => (cache.accounts || []).find(b => b.id === item?.link?.ref);
+// A plan item can be fed by several bank accounts (two checking accounts for "Cash", a brokerage plus its
+// BrokerageLink). `link.refs` holds their ids; older plans have a single `link.ref`.
+export const linkRefs = item => (item?.link ? (Array.isArray(item.link.refs) ? item.link.refs : item.link.ref ? [item.link.ref] : []) : []);
+export const banksFor = item => linkRefs(item).map(id => (cache.accounts || []).find(b => b.id === id)).filter(Boolean);
+const allLoaded = (item, banks) => banks.length > 0 && banks.length === linkRefs(item).length;
+const cents = n => Math.round(n * 100) / 100;
+// Total balance across the linked accounts (null while none has one).
+const sumCurrent = banks => { const v = banks.filter(b => b.current != null); return v.length ? cents(v.reduce((t, b) => t + b.current, 0)) : null; };
+const joinInstitutions = banks => [...new Set(banks.map(b => b.institution).filter(Boolean))].join(', ');
+const joinLastFour = banks => banks.map(b => (b.mask ? `···${b.mask}` : '')).filter(Boolean).join(', ');
 const stamp = ms => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 // "Linked" tag text and tooltip for a plan account or loan.
 export function linkTag(item) {
-  if (!item?.link) return null;
-  const b = bankFor(item);
-  return { text: 'Linked', cls: 'pos', title: b ? `Linked to ${b.institution} · ${b.name}${b.mask ? ` ···${b.mask}` : ''}` : 'Linked to a bank account' };
+  const refs = linkRefs(item);
+  if (!refs.length) return null;
+  const banks = banksFor(item);
+  const names = banks.map(b => `${b.institution} · ${b.name}${b.mask ? ` ···${b.mask}` : ''}`);
+  return { text: refs.length > 1 ? `Linked ×${refs.length}` : 'Linked', cls: 'pos', title: names.length ? `Linked to ${names.join('; ')}` : 'Linked to a bank account' };
 }
 
-// Bank balance, when it was fetched, and a button to copy it into the plan's own balance.
+// Bank balance (summed over the linked accounts), when it was fetched, and a button to copy it into the plan's own balance.
 export function BankLine({ item, onUse }) {
   useBank();
-  if (!item?.link) return null;
-  const b = bankFor(item);
+  const refs = linkRefs(item);
+  if (!refs.length) return null;
+  const banks = banksFor(item);
   const auto = !!item.link.auto;
   const toggle = html`<label class="check small"><input type="checkbox" checked=${auto} onChange=${e => setAutoBalance(item.id, e.target.checked)} /> Always use the bank balance</label>`;
-  if (!b || b.current == null) return html`<span class="small muted">Linked · bank balance not loaded yet</span>`;
-  const value = Math.round(b.current * 100) / 100;
+  const value = sumCurrent(banks);
+  if (!allLoaded(item, banks) || value == null) return html`<span class="small muted">Linked · bank balance not loaded yet</span>`;
+  const oldest = Math.min(...banks.map(b => b.asOf || Infinity));
   const same = Math.abs((Number(item.balance) || 0) - value) < 0.005;
   return html`<span class="small" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap">
-    <span>Bank: <strong>${money(value, true)}</strong> · as of ${stamp(b.asOf)}</span>
+    <span>Bank: <strong>${money(value, true)}</strong>${banks.length > 1 ? ` (${banks.length} accounts added together)` : ''} · as of ${stamp(oldest)}</span>
     ${same ? html`<span class="badge pos">Matches</span>` : auto ? html`<span class="badge warn">Updating…</span>` : html`<button class="btn sm" type="button" onClick=${() => onUse(value)}>Use as balance</button>`}
     ${toggle}
   </span>`;
@@ -136,21 +149,24 @@ const titleCase = t => String(t || '').replace(/[_-]/g, ' ').replace(/\b\w/g, c 
 // that copy a value into an editable field elsewhere (the Emergency details).
 export function BankInfo({ item, onUse, current = {}, auto, onAuto }) {
   useBank();
-  if (!item?.link) return null;
-  const b = bankFor(item);
-  if (!b) return html`<span class="small muted">Linked · bank details not loaded yet</span>`;
-  const lastFour = b.mask ? `···${b.mask}` : '';
+  if (!linkRefs(item).length) return null;
+  const banks = banksFor(item);
+  if (!allLoaded(item, banks)) return html`<span class="small muted">Linked · bank details not loaded yet</span>`;
+  const one = banks.length === 1 ? banks[0] : null;
   const rows = [
-    ['Institution', b.institution, 'institution'],
-    ['Account', b.official && b.official !== b.name ? `${b.name} (${b.official})` : b.name],
-    ['Last four digits', lastFour, 'accountNumber'],
-    ['Type', [titleCase(b.type), titleCase(b.subtype)].filter(Boolean).join(' · ')],
-    ['Available', b.available != null && b.available !== b.current ? money(b.available, true) : ''],
-    ['Credit limit', b.limit ? money(b.limit, true) : ''],
-    ['Fetched', stamp(b.asOf)]
+    ['Institution', joinInstitutions(banks), 'institution'],
+    ...(one ? [['Account', one.official && one.official !== one.name ? `${one.name} (${one.official})` : one.name]] : []),
+    [banks.length > 1 ? 'Last four digits (each)' : 'Last four digits', joinLastFour(banks), 'accountNumber'],
+    ...(one ? [
+      ['Type', [titleCase(one.type), titleCase(one.subtype)].filter(Boolean).join(' · ')],
+      ['Available', one.available != null && one.available !== one.current ? money(one.available, true) : ''],
+      ['Credit limit', one.limit ? money(one.limit, true) : '']
+    ] : []),
+    ['Fetched', stamp(Math.min(...banks.map(b => b.asOf || Infinity)))]
   ].filter(r => r[1]);
   return html`<div class="stack" style="gap:4px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2, var(--surface))">
     <div class="small muted">From your bank (read-only)</div>
+    ${banks.length > 1 ? banks.map(b => html`<div class="small" key=${b.id}>${shortName(b.name)}${b.mask ? ` ···${b.mask}` : ''} · ${kindLabel(b)} · <strong>${b.current == null ? '—' : money(b.current, true)}</strong></div>`) : null}
     ${rows.map(([label, value, field]) => html`<div class="row small" style="justify-content:space-between;gap:8px">
       <span><span class="muted">${label}:</span> ${value}</span>
       ${onUse && field ? html`<span class="row" style="gap:8px">
@@ -162,7 +178,7 @@ export function BankInfo({ item, onUse, current = {}, auto, onAuto }) {
 }
 
 const FIELD_FLAG = { institution: 'autoInstitution', accountNumber: 'autoLastFour' };
-const bankValue = (b, field) => field === 'institution' ? b.institution : (b.mask ? `···${b.mask}` : '');
+const bankValue = (banks, field) => field === 'institution' ? joinInstitutions(banks) : joinLastFour(banks);
 const planItems = plan => [...plan.accounts.filter(a => !a.unitId), ...plan.debts];
 
 // Brings every item set to "always use" in line with the latest bank data. Not an undo step: it is
@@ -171,19 +187,20 @@ export function applyAuto() {
   const accounts = cache.accounts;
   if (!accounts || !accounts.length) return;
   const plan = store.plan;
-  const byId = Object.fromEntries(accounts.map(b => [b.id, b]));
   const balances = [];
   for (const item of planItems(plan)) {
-    const b = item.link?.auto && byId[item.link.ref];
-    if (b && b.current != null && Math.round(b.current * 100) / 100 !== item.balance) balances.push([item.id, Math.round(b.current * 100) / 100]);
+    if (!item.link?.auto) continue;
+    const banks = banksFor(item);
+    const v = allLoaded(item, banks) ? sumCurrent(banks) : null;
+    if (v != null && v !== item.balance) balances.push([item.id, v]);
   }
   const fields = [];
   for (const [id, d] of Object.entries(plan.emergency?.items || {})) {
     const item = planItems(plan).find(x => x.id === id);
-    const b = item?.link && byId[item.link.ref];
-    if (!b) continue;
+    const banks = item ? banksFor(item) : [];
+    if (!allLoaded(item, banks)) continue;
     for (const [field, flag] of Object.entries(FIELD_FLAG)) {
-      const v = bankValue(b, field);
+      const v = bankValue(banks, field);
       if (d[flag] && v && d[field] !== v) fields.push([id, field, v]);
     }
   }
@@ -220,22 +237,31 @@ const targets = plan => [
   ...plan.accounts.filter(a => !a.unitId).map(a => ({ id: a.id, label: a.name, coll: 'accounts' })),
   ...plan.debts.map(d => ({ id: d.id, label: `${d.name} (loan)`, coll: 'debts' }))
 ];
-const linkedTo = (plan, bankId) => [...plan.accounts, ...plan.debts].find(x => x.link?.ref === bankId)?.id || '';
+const linkedTo = (plan, bankId) => [...plan.accounts, ...plan.debts].find(x => linkRefs(x).includes(bankId))?.id || '';
 
+const withRefs = (x, refs) => {
+  if (!refs.length) { delete x.link; return; }
+  x.link = { ...(x.link || {}), refs };
+  delete x.link.ref;
+};
+
+// A bank account feeds one plan item; a plan item can be fed by several bank accounts.
 function setLink(bankId, itemId) {
   store.update(p => {
-    for (const x of [...p.accounts, ...p.debts]) if (x.link?.ref === bankId) delete x.link;
+    for (const x of [...p.accounts, ...p.debts]) if (linkRefs(x).includes(bankId)) withRefs(x, linkRefs(x).filter(r => r !== bankId));
     const t = [...p.accounts, ...p.debts].find(x => x.id === itemId);
-    if (t) t.link = { ref: bankId };
+    if (t) withRefs(t, [...linkRefs(t), bankId]);
   });
 }
 
-// Linked balances as plan values: loans and cards are positive amounts owed.
+// Linked balances as plan values (several bank accounts on one item are added together): loans and cards are positive amounts owed.
 export function linkedBalances(plan, accounts) {
   const out = {};
-  for (const bank of accounts || []) {
-    const item = [...plan.accounts, ...plan.debts].find(x => x.link?.ref === bank.id);
-    if (item && bank.current != null) out[item.id] = Math.round(bank.current * 100) / 100;
+  const byId = Object.fromEntries((accounts || []).map(b => [b.id, b]));
+  for (const item of [...plan.accounts, ...plan.debts]) {
+    const banks = linkRefs(item).map(id => byId[id]).filter(Boolean);
+    const v = allLoaded(item, banks) ? sumCurrent(banks) : null;
+    if (v != null) out[item.id] = v;
   }
   return out;
 }
@@ -256,6 +282,8 @@ export function BankCard() {
   const [msg, setMsg] = useState('');
   if (s.status === 'unavailable' || s.status === 'signedout') return null;
   const plan = store.plan;
+  const counts = {};
+  for (const x of [...plan.accounts, ...plan.debts]) counts[x.id] = linkRefs(x).length;
   const opts = targets(plan);
   const run = async fn => { setBusy(true); setMsg(''); try { await fn(); } catch (e) { setMsg(e.message); } finally { setBusy(false); } };
   const groups = {};
@@ -297,7 +325,7 @@ export function BankCard() {
                 <div class="bank-bal">${a.current == null ? '—' : money(a.current)}</div>
                 <select class="bank-match" aria-label=${`Plan item for ${shortName(a.name)}`} value=${linked} onChange=${e => setLink(a.id, e.target.value)}>
                   <option value="">Match to plan item…</option>
-                  ${opts.map(t => html`<option value=${t.id}>${t.label}</option>`)}
+                  ${opts.map(t => html`<option value=${t.id}>${t.label}${counts[t.id] ? ` · ${counts[t.id]} linked` : ''}</option>`)}
                 </select>
               </div>`;
             })}
@@ -305,7 +333,7 @@ export function BankCard() {
         </details>`;
       })}
       ${bank.accounts && !all.length ? html`<span class="small muted">No banks connected yet. Connect one to bring in balances.</span>` : null}
-      <span class="small muted">Balances only change your plan when you choose: use a check-in, “Use as balance” on an item, or switch on “Always use the bank balance” for it.</span>
+      <span class="small muted">Several bank accounts can feed one plan item (for example two checking accounts for “Cash”); their balances are added together. Balances only change your plan when you choose: use a check-in, “Use as balance” on an item, or switch on “Always use the bank balance” for it.</span>
     </div>
   </div>`;
 }
