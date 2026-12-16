@@ -255,10 +255,30 @@ decisions, not tax filing.
   becomes one borrowing item with the difference as a fee, and college bills are paid from the
   matching 529 first. Its notes are grouped as upgraded / please check / good to know / not
   carried over; `modernize: false` gives a literal import.
-* **Phase 2:** a tiny sync service (Cloudflare Worker + D1, or the Render server planned for
-  the portfolio app) storing the document with a revision number. Writes send `If-Match: rev`;
-  a conflict shows "this plan changed on another device" with reload / keep-mine. The server
-  keeps dated versions so any change can be rolled back. The app stays fully usable offline.
+* **Phase 2 (built, live at https://paths.tarnold.workers.dev):** one Cloudflare Worker + D1 database
+  (`server/`) serves the app and `/api`. Sign-in is a single passphrase (Worker secrets
+  `APP_PASSPHRASE`, `SESSION_SECRET`; session token = expiry + HMAC, kept in `paths.sync.v1`); there
+  is no Zero Trust or other account service. The browser copy stays the working copy. `src/sync.js`
+  pushes after 2 s with `If-Match: rev` and pulls every 30 s / on focus / when back online. A stale
+  save gets a 409 and the app asks "use the saved copy" or "keep this device's version" (it never
+  merges silently). The server keeps the last 50 revisions plus the last of each day (Settings →
+  "Show earlier versions"). Offline edits retry every 8 s. GitHub Pages stays a browser-only copy
+  (`/api/ping` is not JSON there, so sync stays off).
+* **Linked banks (Plaid):** `server/src/bank.js` holds Link token creation, public-token exchange,
+  balances, per-item refresh and removal. Access tokens are AES-GCM encrypted with the `ENC_KEY`
+  secret and never leave the server; D1 is also encrypted at rest. Balances refresh daily (cron
+  12:00 UTC), when the app opens, and on demand. `PLAID_ENV` (a var in `wrangler.toml`) is
+  `production`; the Trial plan's keys are Production keys. OAuth banks return to `/?oauth_state_id=…`
+  and `resumeOAuth` reopens Link; the redirect URI must be listed in Plaid's dashboard.
+  `bank_log` (14 days) records connection steps for debugging. The plan stores only
+  `link: { refs: [bankAccountId…], auto? }` on accounts and debts (opaque ids; older `link.ref` is
+  read too). Several bank accounts may feed one plan item (balances add); one bank account feeds one
+  item. Balances reach the plan only by check-in ("Fill from linked banks"), "Use as balance", or the
+  per-item "Always use the bank balance" (applied on every load/sync without an undo step; the
+  balance box is disabled while it is on). Emergency details can copy or follow the bank's
+  institution and last four digits (`autoInstitution` / `autoLastFour`), and `emergency.institutions`
+  holds website / phone / username / password-manager item shared by every account at an institution
+  (an account's own value wins). Exports without emergency details drop `link` and institutions.
 
 ### Emergency summary
 
