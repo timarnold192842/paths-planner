@@ -23,7 +23,7 @@ export async function unseal(env, sealed) {
   return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv) }, await aesKey(env), fromB64(ct)));
 }
 
-async function plaid(env, path, body) {
+export async function plaid(env, path, body) {
   if (!env.PLAID_CLIENT_ID || !env.PLAID_SECRET) throw Object.assign(new Error('Plaid keys are not set'), { status: 503 });
   const res = await fetch(`${BASE[env.PLAID_ENV] || BASE.sandbox}${path}`, {
     method: 'POST',
@@ -82,7 +82,7 @@ export async function refreshAll(env) {
   return errors;
 }
 
-const note = (env, event, detail) => env.DB.prepare('INSERT INTO bank_log (at, event, detail) VALUES (?,?,?)').bind(Date.now(), event, String(detail ?? '').slice(0, 800)).run().then(() => env.DB.prepare('DELETE FROM bank_log WHERE at < ?').bind(Date.now() - 14 * 86400000).run()).catch(() => {});
+export const note = (env, event, detail) => env.DB.prepare('INSERT INTO bank_log (at, event, detail) VALUES (?,?,?)').bind(Date.now(), event, String(detail ?? '').slice(0, 800)).run().then(() => env.DB.prepare('DELETE FROM bank_log WHERE at < ?').bind(Date.now() - 14 * 86400000).run()).catch(() => {});
 
 export async function handleBank(request, env, url) {
   const path = url.pathname;

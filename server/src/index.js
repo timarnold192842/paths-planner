@@ -2,6 +2,7 @@
 // Secrets (wrangler secret put): APP_PASSPHRASE, SESSION_SECRET.
 
 import { handleBank, refreshAll } from './bank.js';
+import { handleBridge } from './bridge.js';
 
 const MAX_BODY = 5 * 1024 * 1024;
 const KEEP_REVISIONS = 50;
@@ -99,6 +100,7 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (url.pathname === '/api/login' && request.method === 'POST') return login(request, env);
+    if (url.pathname.startsWith('/api/internal/')) return handleBridge(request, env, url);
     const auth = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
     if (!(await checkToken(env, auth))) return json({ error: 'Sign in required' }, 401);
     if (url.pathname === '/api/ping') return json({ ok: true });

@@ -270,6 +270,10 @@ decisions, not tax filing.
   12:00 UTC), when the app opens, and on demand. `PLAID_ENV` (a var in `wrangler.toml`) is
   `production`; the Trial plan's keys are Production keys. OAuth banks return to `/?oauth_state_id=…`
   and `resumeOAuth` reopens Link; the redirect URI must be listed in Plaid's dashboard.
+  `server/src/bridge.js` serves `/api/internal/investments[/items]` to the sibling "heresy" Worker
+  (service binding, no Bearer session): auth is the `x-bridge-key` header compared with the
+  `BRIDGE_KEY` secret (unset or wrong → 404). It returns raw Plaid Investments holdings and
+  transactions for items that have investment accounts; tokens and balances never leave Paths.
   `bank_log` (14 days) records connection steps for debugging. The plan stores only
   `link: { refs: [bankAccountId…], auto? }` on accounts and debts (opaque ids; older `link.ref` is
   read too). Several bank accounts may feed one plan item (balances add); one bank account feeds one
